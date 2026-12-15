@@ -1,0 +1,44 @@
+"""Turns the stored conversation into what the models should see.
+
+The checkpointer stores everything. Models get a smaller view: past turns as plain
+question-and-answer text, and the current turn in full, including its tool calls.
+One agent therefore never receives another agent's tool calls, which some providers reject.
+"""
+
+from collections.abc import Sequence
+
+from langchain_core.messages import AIMessage, AnyMessage, HumanMessage
+
+MAX_PAST_TURNS = 10  # older turns stay stored, but are no longer sent
+
+
+def split_turns(messages: Sequence[AnyMessage]) -> list[list[AnyMessage]]:
+    """Group messages into turns. Each turn starts with a user message."""
+    turns: list[list[AnyMessage]] = []
+    for message in messages:
+        if isinstance(message, HumanMessage) or not turns:
+            turns.append([])
+        turns[-1].append(message)
+    return turns
+
+
+def current_turn(messages: Sequence[AnyMessage]) -> list[AnyMessage]:
+    """Return the latest user message and everything after it."""
+    turns = split_turns(messages)
+    return turns[-1] if turns else []
+
+
+def model_view(messages: Sequence[AnyMessage]) -> list[AnyMessage]:
+    """Return the messages to send to a model."""
+    *past, current = split_turns(messages) or [[]]
+    answered = [turn for turn in past if is_answered(turn)]
+    view: list[AnyMessage] = []
+    for turn in answered[-MAX_PAST_TURNS:]:
+        view += [turn[0], AIMessage(turn[-1].text)]
+    return view + current
+
+
+def is_answered(turn: list[AnyMessage]) -> bool:
+    """False for turns cut short by an error, which would confuse the model."""
+    last = turn[-1]
+    return isinstance(last, AIMessage) and not last.tool_calls and bool(last.text.strip())

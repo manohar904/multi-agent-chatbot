@@ -1,0 +1,39 @@
+from pathlib import Path
+
+import pytest
+import streamlit as st
+from langchain_core.messages import AIMessage
+from streamlit.testing.v1 import AppTest
+
+import app.llm
+from tests.conftest import ScriptedLLM, to, tool_call
+
+APP = str(Path(__file__).resolve().parents[1] / "ui" / "streamlit_app.py")
+
+
+def start(monkeypatch: pytest.MonkeyPatch, llm: ScriptedLLM) -> AppTest:
+    st.cache_resource.clear()
+    monkeypatch.setattr(app.llm, "get_llm", lambda settings: llm)
+    return AppTest.from_file(APP, default_timeout=30).run()
+
+
+def test_shows_the_agent_the_tool_and_the_answer(monkeypatch) -> None:
+    llm = ScriptedLLM(
+        routes=[to("math")], replies=[tool_call("calculate", expression="6*7"), AIMessage("It costs $42")]
+    )
+    page = start(monkeypatch, llm)
+    page.chat_input[0].set_value("6 times 7").run()
+    for _ in range(2):  # live, then redrawn from memory
+        assert not page.exception
+        reply = page.chat_message[1]
+        assert "math" in reply.caption[0].value
+        assert reply.expander[0].label == "calculate used"
+        assert r"It costs \$42" in reply.markdown[0].value
+        page.run()
+
+
+def test_shows_a_clear_error(monkeypatch) -> None:
+    page = start(monkeypatch, ScriptedLLM(routes=[TimeoutError()]))
+    page.chat_input[0].set_value("hi").run()
+    assert not page.exception
+    assert "longer than 60 seconds" in page.error[0].value

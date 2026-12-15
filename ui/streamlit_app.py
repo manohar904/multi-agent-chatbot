@@ -1,0 +1,129 @@
+"""Web chat. Run from the project folder with: uv run streamlit run ui/streamlit_app.py"""
+
+import re
+import sys
+import uuid
+from pathlib import Path
+
+import streamlit as st
+from langgraph.errors import GraphRecursionError
+from langgraph.graph.state import CompiledStateGraph
+from pydantic import ValidationError
+
+# Streamlit only puts ui/ on the import path, so add the project folder.
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from app.chat import Routed, Token, ToolFinished, ToolStarted, ToolUse, load_turns, stream_reply  # noqa: E402
+from app.config import get_settings  # noqa: E402
+from app.graph import build_graph  # noqa: E402
+from app.llm import LLMConfigError, LLMUnavailableError, get_llm  # noqa: E402
+from app.logs import configure_logging  # noqa: E402
+from app.memory import get_checkpointer  # noqa: E402
+
+_CODE_OR_SPECIAL = re.compile(r"(```.*?(?:```|\Z)|`[^`\n]*`)|(\$)|(!\[)", re.DOTALL)
+
+
+@st.cache_resource
+def get_graph() -> CompiledStateGraph:
+    """Build the graph once. Streamlit reruns this whole file on every interaction."""
+    settings = get_settings()
+    configure_logging(settings.log_level)
+    return build_graph(get_llm(settings), get_checkpointer(settings))
+
+
+def to_markdown(text: str) -> str:
+    """Make model text safe to show: outside code, `$` isn't a formula and images aren't loaded.
+
+    Loading images from model text could leak data if a web page tricked the model.
+    """
+    return _CODE_OR_SPECIAL.sub(lambda m: m[1] or (r"\$" if m[2] else r"!\["), text)
+
+
+def show_agent(target, agent: str, reason: str) -> None:
+    """Show who is answering, and why."""
+    target.caption(f"**{agent}** agent · {to_markdown(reason)}")
+
+
+def show_tool(use: ToolUse) -> None:
+    """Show a tool call that can be opened to see its input and output."""
+    with st.expander(f"{use.name} {'failed' if use.is_error else 'used'}", icon=":material/build:"):
+        st.json(use.args)
+        st.code(use.result, language=None, wrap_lines=True)
+
+
+def show_history(graph: CompiledStateGraph, thread_id: str) -> None:
+    """Redraw the conversation from the checkpointer."""
+    for turn in load_turns(graph, thread_id):
+        st.chat_message("user").markdown(to_markdown(turn.question))
+        with st.chat_message("assistant"):
+            if turn.answer is None:
+                st.caption("This message was not answered. Please send it again.")
+                continue
+            if turn.agent:
+                show_agent(st, turn.agent, turn.reason or "")
+            for use in turn.tools:
+                show_tool(use)
+            st.markdown(to_markdown(turn.answer))
+
+
+def show_live_reply(graph: CompiledStateGraph, text: str, thread_id: str) -> None:
+    """Draw the reply while it is being produced."""
+    header, tools, answer = st.empty(), st.container(), st.empty()
+    header.caption("Choosing an agent...")
+    reply = ""
+    for event in stream_reply(graph, text, thread_id):
+        match event:
+            case Routed(agent, reason):
+                show_agent(header, agent, reason)
+            case ToolStarted(name):
+                reply = ""  # text before a tool call is not the final answer
+                answer.caption(f"Running {name}...")
+            case ToolFinished(use):
+                with tools:
+                    show_tool(use)
+                answer.caption("Writing the answer...")
+            case Token(piece):
+                reply += piece
+                answer.markdown(to_markdown(reply))
+
+
+def current_thread_id() -> str:
+    """Keep the conversation ID in the URL, so refreshing the page doesn't lose the chat."""
+    if "thread" not in st.query_params:
+        st.query_params["thread"] = uuid.uuid4().hex[:8]
+    return st.query_params["thread"]
+
+
+def main() -> None:
+    """Draw the page."""
+    st.set_page_config(page_title="Multi-agent chatbot", page_icon=":material/forum:")
+    st.title("Multi-agent chatbot")
+    try:
+        graph = get_graph()
+        settings = get_settings()
+    except (ValidationError, LLMConfigError, ValueError) as exc:
+        st.error(f"Configuration error: {exc}")
+        st.stop()
+
+    with st.sidebar:
+        if st.button("New conversation", icon=":material/add:", width="stretch"):
+            st.query_params.pop("thread", None)
+        thread_id = current_thread_id()
+        st.caption(f"Conversation: {thread_id}")
+        st.caption(f"Model provider: {settings.llm_provider}")
+        st.caption(f"Memory: {settings.memory_backend}")
+
+    show_history(graph, thread_id)
+
+    if text := st.chat_input("Ask about code, facts or numbers"):
+        st.chat_message("user").markdown(to_markdown(text))
+        with st.chat_message("assistant"):
+            try:
+                show_live_reply(graph, text, thread_id)
+            except LLMUnavailableError as exc:
+                st.error(f"{exc}\n\nYour message was not answered. Please send it again.")
+            except GraphRecursionError:
+                st.error("The agent used too many tool calls without reaching an answer.")
+
+
+main()

@@ -1,0 +1,7 @@
+[server]
+# Only this computer can open the app. It has no login.
+address = "localhost"
+showEmailPrompt = false
+
+[browser]
+gatherUsageStats = false

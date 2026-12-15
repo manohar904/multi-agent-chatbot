@@ -1,0 +1,95 @@
+"""The LangGraph workflow.
+
+START -> router -> specialist -> END, or straight to END for small talk.
+A specialist with tools loops: specialist -> its tools -> specialist, until it answers.
+"""
+
+import logging
+from collections.abc import Callable, Mapping
+from typing import Any
+
+from langchain_core.language_models import BaseChatModel
+from langchain_core.messages import AIMessage
+from langgraph.checkpoint.base import BaseCheckpointSaver
+from langgraph.graph import END, START, StateGraph
+from langgraph.graph.state import CompiledStateGraph
+from langgraph.prebuilt import ToolNode, tools_condition
+
+from app.agents.base import Agent
+from app.agents.registry import AGENTS
+from app.agents.router import DIRECT, route
+from app.history import model_view
+from app.state import ChatState
+
+logger = logging.getLogger(__name__)
+
+Node = Callable[[ChatState], dict]
+
+# Safety net if a model ignores the tool limit in agents/base.py. Steps per message:
+# 1 for the router, 2 per round of tool calls, 1 for the answer.
+MAX_STEPS = 12
+
+
+def build_graph(
+    llm: BaseChatModel, checkpointer: BaseCheckpointSaver | None = None
+) -> CompiledStateGraph:
+    """Compile the graph. The model is passed in, so tests can supply a fake one.
+
+    With a checkpointer, the state is saved after every step under the thread_id given to
+    invoke(), and the next call with that thread_id continues the conversation.
+    """
+    builder = StateGraph(ChatState)
+    builder.add_node("router", _router_node(llm))
+    builder.add_edge(START, "router")
+
+    for agent in AGENTS.values():
+        builder.add_node(agent.name, _agent_node(agent, llm))
+        if agent.tools:
+            _add_tool_loop(builder, agent)
+        else:
+            builder.add_edge(agent.name, END)
+
+    builder.add_conditional_edges(
+        "router",
+        lambda state: state["agent"],
+        {**{name: name for name in AGENTS}, DIRECT: END},
+    )
+    return builder.compile(checkpointer=checkpointer).with_config(recursion_limit=MAX_STEPS)
+
+
+def _add_tool_loop(builder: StateGraph, agent: Agent) -> None:
+    tools_node = f"{agent.name}_tools"
+    # Tool errors go back to the model as messages, so it can fix its input and retry.
+    builder.add_node(tools_node, ToolNode(agent.tools, handle_tool_errors=_describe_tool_error))
+    builder.add_conditional_edges(agent.name, tools_condition, {"tools": tools_node, END: END})
+    builder.add_edge(tools_node, agent.name)
+
+
+def _describe_tool_error(exc: Exception) -> str:
+    logger.warning("tool error: %s", exc)
+    return f"Tool error: {exc}"
+
+
+def _router_node(llm: BaseChatModel) -> Node:
+    def node(state: ChatState) -> dict:
+        decision = route(llm, model_view(state["messages"]))
+        update = {"agent": decision.agent.value, "route_reason": decision.reason}
+        if decision.agent == DIRECT:
+            update["messages"] = [_label(AIMessage(decision.reply), update)]
+        return update
+
+    return node
+
+
+def _agent_node(agent: Agent, llm: BaseChatModel) -> Node:
+    def node(state: ChatState) -> dict:
+        reply = agent.respond(llm, model_view(state["messages"]))
+        return {"messages": [_label(reply, state)]}
+
+    return node
+
+
+def _label(reply: AIMessage, routing: Mapping[str, Any]) -> AIMessage:
+    """Record who answered and why on the message itself, so a UI can redraw old turns."""
+    labels = {"agent": routing["agent"], "route_reason": routing["route_reason"]}
+    return reply.model_copy(update={"response_metadata": {**reply.response_metadata, **labels}})
