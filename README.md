@@ -1,6 +1,6 @@
 # Multi-Agent Chatbot
 
-A chatbot built with Python and LangGraph. A router agent reads each message and hands it to a coding, research, math or travel specialist. Specialists can call tools, and the conversation is remembered between messages.
+A chatbot built with Python and LangGraph. A router agent reads each message and hands it to a coding, research, math, travel or writing specialist. Specialists can call tools, and the conversation is remembered between messages.
 
 ![Web chat showing the agent, its tool call and the answer](docs/screenshot.png)
 
@@ -23,6 +23,7 @@ flowchart TD
     Router --> Research["Research agent"]
     Router --> Math["Math agent"]
     Router --> Travel["Travel agent"]
+    Router --> Writing["Writing agent"]
     Research <--> Search["web_search"]
     Travel <--> Search
     Math <--> Calc["calculate<br/>summarize_numbers"]
@@ -30,6 +31,7 @@ flowchart TD
     Research --> Done
     Math --> Done
     Travel --> Done
+    Writing --> Done
     Memory[("Checkpointer<br/>memory or SQLite")] -.->|saves state after each step| Router
 ```
 
@@ -89,15 +91,15 @@ Set these in `.env`, then restart the app.
 
 ## Add an agent
 
-1. Create `app/agents/writing_agent.py`:
+1. Create `app/agents/movies_agent.py`:
 
    ```python
    from app.agents.base import Agent
 
-   writing_agent = Agent(
-       name="writing",
-       description="Drafting and improving emails, posts and other text.",
-       system_prompt="You are a clear, concise writing assistant.",
+   movies_agent = Agent(
+       name="movies",
+       description="Recommending and comparing films and series.",
+       system_prompt="You recommend films and series without spoilers.",
        tools=(),  # see travel_agent.py for an agent with a tool
    )
    ```
