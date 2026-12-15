@@ -45,6 +45,7 @@ flowchart TD
 | `app/history.py` | Chooses which past messages the models see |
 | `app/memory.py` | Chooses where conversations are stored |
 | `app/chat.py` | Turns the graph's stream into simple events for user interfaces |
+| `evals/` | Measures how often the router chooses the right agent |
 
 ## Setup
 
@@ -116,6 +117,18 @@ uv run pytest
 ```
 
 The tests use a scripted fake model, so they need no API key or network.
+
+## Routing evaluation
+
+```bash
+uv run python -m evals.routing
+```
+
+This sends 53 labelled messages to the real router and compares its choices with the expected agents. The messages include tricky ones ("Write a program that calculates the EMI for a loan" is coding, not math) and follow-ups ("make it cheaper"). It uses your API quota and takes several minutes.
+
+Latest result: **53 of 53 correct** with `gemini-flash-lite-latest` on 16 December 2026. See the [full report](evals/routing_results.md).
+
+This is a small set written by the project's author, so it catches regressions but doesn't prove that routing is perfect. It checks only the choice of agent, not the quality of the answers. To extend it, add lines to `evals/routing_cases.jsonl`, ideally real messages that were routed wrongly.
 
 ## Design decisions
 

@@ -1,0 +1,53 @@
+{"text": "How do I read a CSV file in Python?", "expected": "coding", "kind": "clear"}
+{"text": "What is the difference between an interface and an abstract class in Java?", "expected": "coding", "kind": "clear"}
+{"text": "I'm getting a NullPointerException in my Spring Boot service, how do I debug it?", "expected": "coding", "kind": "clear"}
+{"text": "Explain what a Python generator does", "expected": "coding", "kind": "clear"}
+{"text": "Who discovered penicillin?", "expected": "research", "kind": "clear"}
+{"text": "What caused the 2008 financial crisis?", "expected": "research", "kind": "clear"}
+{"text": "Which company makes the Ryzen processor?", "expected": "research", "kind": "clear"}
+{"text": "Who is the current president of Brazil?", "expected": "research", "kind": "clear"}
+{"text": "What is 18% GST on 4,500 rupees?", "expected": "math", "kind": "clear"}
+{"text": "Solve 3x + 7 = 22", "expected": "math", "kind": "clear"}
+{"text": "Find the median of 4, 8, 15, 16, 23, 42", "expected": "math", "kind": "clear"}
+{"text": "How many litres are in 5 US gallons?", "expected": "math", "kind": "clear"}
+{"text": "Suggest a 5-day itinerary for Kerala", "expected": "travel", "kind": "clear"}
+{"text": "What should I pack for Manali in January?", "expected": "travel", "kind": "clear"}
+{"text": "What is the cheapest way to get from Delhi to Agra?", "expected": "travel", "kind": "clear"}
+{"text": "Do I need a visa to visit Singapore with an Indian passport?", "expected": "travel", "kind": "clear"}
+{"text": "Write a birthday message for my sister", "expected": "writing", "kind": "clear"}
+{"text": "Proofread this: Their going to the office tommorow", "expected": "writing", "kind": "clear"}
+{"text": "Make this sentence sound more professional: I can't come to the meeting", "expected": "writing", "kind": "clear"}
+{"text": "Translate 'where is the station?' into Tamil", "expected": "writing", "kind": "clear"}
+{"text": "Good evening!", "expected": "direct", "kind": "clear"}
+{"text": "Thank you so much", "expected": "direct", "kind": "clear"}
+{"text": "Bye, see you tomorrow", "expected": "direct", "kind": "clear"}
+{"text": "What kinds of things can you help me with?", "expected": "direct", "kind": "clear"}
+{"text": "Write a program that calculates the EMI for a loan", "expected": "coding", "kind": "tricky"}
+{"text": "Write a SQL query to find the second highest salary", "expected": "coding", "kind": "tricky"}
+{"text": "Write unit tests for a travel booking class", "expected": "coding", "kind": "tricky"}
+{"text": "Translate this Python code to Java: print(sum([1, 2, 3]))", "expected": "coding", "kind": "tricky"}
+{"text": "Who created the Python programming language?", "expected": "research", "kind": "tricky"}
+{"text": "What is the tallest mountain in Japan?", "expected": "research", "kind": "tricky"}
+{"text": "How many people live in Chennai?", "expected": "research", "kind": "tricky"}
+{"text": "Who wrote the Harry Potter books?", "expected": "research", "kind": "tricky"}
+{"text": "If I drive 340 km at 60 km per hour, how long does it take?", "expected": "math", "kind": "tricky"}
+{"text": "I bought a laptop for 52,000 and sold it for 45,000. What percentage did I lose?", "expected": "math", "kind": "tricky"}
+{"text": "What is the probability of rolling two sixes?", "expected": "math", "kind": "tricky"}
+{"text": "Split a hotel bill of 8,640 between 5 friends", "expected": "math", "kind": "tricky"}
+{"text": "Is October a good time to see Rajasthan?", "expected": "travel", "kind": "tricky"}
+{"text": "How many days do I need to see Paris properly?", "expected": "travel", "kind": "tricky"}
+{"text": "Is it safe to take the night bus to Goa?", "expected": "travel", "kind": "tricky"}
+{"text": "Roughly how much money do I need for a week in Bali?", "expected": "travel", "kind": "tricky"}
+{"text": "Write a cover letter for a Python developer job", "expected": "writing", "kind": "tricky"}
+{"text": "Summarise this in one line: The deployment failed because the database password had expired, so we rotated it and redeployed.", "expected": "writing", "kind": "tricky"}
+{"text": "Write a message telling my team the server will be down tonight", "expected": "writing", "kind": "tricky"}
+{"text": "Write a short poem about mathematics", "expected": "writing", "kind": "tricky"}
+{"text": "now do it in Java", "expected": "coding", "kind": "follow-up", "history": [{"role": "user", "content": "Write a Python function that checks for a palindrome"}, {"role": "assistant", "content": "def is_palindrome(s): return s == s[::-1]"}]}
+{"text": "why does that work?", "expected": "coding", "kind": "follow-up", "history": [{"role": "user", "content": "Reverse a string in Python"}, {"role": "assistant", "content": "Use s[::-1]."}]}
+{"text": "and what about 20%?", "expected": "math", "kind": "follow-up", "history": [{"role": "user", "content": "What is 15% of 840?"}, {"role": "assistant", "content": "126"}]}
+{"text": "add 50 to that", "expected": "math", "kind": "follow-up", "history": [{"role": "user", "content": "What is 12 times 12?"}, {"role": "assistant", "content": "144"}]}
+{"text": "make it cheaper", "expected": "travel", "kind": "follow-up", "history": [{"role": "user", "content": "Plan a 4-day trip to Goa"}, {"role": "assistant", "content": "Day 1: North Goa beaches. Day 2: Old Goa. Day 3: Dudhsagar Falls. Day 4: South Goa."}]}
+{"text": "make it shorter", "expected": "writing", "kind": "follow-up", "history": [{"role": "user", "content": "Write an email to a client about a delayed delivery"}, {"role": "assistant", "content": "Dear client, I am writing to let you know that your delivery will arrive two days late. We are sorry for the delay."}]}
+{"text": "turn that into a polite email to my manager", "expected": "writing", "kind": "follow-up", "history": [{"role": "user", "content": "What is 15% of 840?"}, {"role": "assistant", "content": "126"}]}
+{"text": "when was she born?", "expected": "research", "kind": "follow-up", "history": [{"role": "user", "content": "Who discovered radium?"}, {"role": "assistant", "content": "Marie Curie, together with Pierre Curie."}]}
+{"text": "great, thanks!", "expected": "direct", "kind": "follow-up", "history": [{"role": "user", "content": "What is 15% of 840?"}, {"role": "assistant", "content": "126"}]}
