@@ -1,5 +1,7 @@
 # Multi-Agent Chatbot
 
+[![Tests](https://github.com/manohar904/multi-agent-chatbot/actions/workflows/tests.yml/badge.svg)](https://github.com/manohar904/multi-agent-chatbot/actions/workflows/tests.yml)
+
 A chatbot built with Python and LangGraph. A router agent reads each message and hands it to a coding, research, math, travel or writing specialist. Specialists can call tools, and the conversation is remembered between messages.
 
 ![Web chat showing the agent, its tool call and the answer](docs/screenshot.png)
@@ -116,7 +118,7 @@ uv pip install -r requirements-dev.txt
 uv run pytest
 ```
 
-The tests use a scripted fake model, so they need no API key or network.
+The tests use a scripted fake model, so they need no API key or network. GitHub Actions runs them on Python 3.11 and 3.12 for every push and pull request.
 
 ## Routing evaluation
 
