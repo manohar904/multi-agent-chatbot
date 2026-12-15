@@ -8,6 +8,7 @@ from app.agents.base import Agent
 from app.agents.coding_agent import coding_agent
 from app.agents.math_agent import math_agent
 from app.agents.research_agent import research_agent
+from app.agents.travel_agent import travel_agent
 
 AGENTS: dict[str, Agent] = {
     agent.name: agent
@@ -15,6 +16,7 @@ AGENTS: dict[str, Agent] = {
         coding_agent,
         research_agent,
         math_agent,
+        travel_agent,
     )
 }
 

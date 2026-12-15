@@ -1,6 +1,6 @@
 # Multi-Agent Chatbot
 
-A chatbot built with Python and LangGraph. A router agent reads each message and hands it to a coding, research or math specialist. Specialists can call tools, and the conversation is remembered between messages.
+A chatbot built with Python and LangGraph. A router agent reads each message and hands it to a coding, research, math or travel specialist. Specialists can call tools, and the conversation is remembered between messages.
 
 ![Web chat showing the agent, its tool call and the answer](docs/screenshot.png)
 
@@ -22,11 +22,14 @@ flowchart TD
     Router --> Coding["Coding agent"]
     Router --> Research["Research agent"]
     Router --> Math["Math agent"]
+    Router --> Travel["Travel agent"]
     Research <--> Search["web_search"]
+    Travel <--> Search
     Math <--> Calc["calculate<br/>summarize_numbers"]
     Coding --> Done
     Research --> Done
     Math --> Done
+    Travel --> Done
     Memory[("Checkpointer<br/>memory or SQLite")] -.->|saves state after each step| Router
 ```
 
@@ -66,6 +69,7 @@ Try these in order:
 2. `now double that`
 3. `Write a Java method that reverses a string`
 4. `What is the latest stable version of Python?`
+5. `Plan a 2-day trip to Hampi from Bengaluru`
 
 ## Configuration
 
@@ -85,16 +89,16 @@ Set these in `.env`, then restart the app.
 
 ## Add an agent
 
-1. Create `app/agents/travel_agent.py`:
+1. Create `app/agents/writing_agent.py`:
 
    ```python
    from app.agents.base import Agent
 
-   travel_agent = Agent(
-       name="travel",
-       description="Trip planning, destinations and itineraries.",
-       system_prompt="You are a practical travel planner.",
-       tools=(),
+   writing_agent = Agent(
+       name="writing",
+       description="Drafting and improving emails, posts and other text.",
+       system_prompt="You are a clear, concise writing assistant.",
+       tools=(),  # see travel_agent.py for an agent with a tool
    )
    ```
 
