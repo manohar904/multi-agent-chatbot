@@ -70,3 +70,23 @@ def test_reopens_a_past_conversation(monkeypatch) -> None:
     page.button(key=f"open-{first}").click().run()
     assert not page.exception
     assert [message.markdown[0].value for message in page.chat_message] == ["question one", "Reply one"]
+
+
+def test_deletes_conversations(monkeypatch) -> None:
+    page = start(monkeypatch, ScriptedLLM(routes=[to("direct", "Reply one"), to("direct", "Reply two")]))
+    page.chat_input[0].set_value("question one").run()
+    first = page.query_params["thread"]
+    page.sidebar.button[0].click().run()  # New conversation
+    page.chat_input[0].set_value("question two").run()
+    second = page.query_params["thread"]
+
+    page.button(key=f"delete-conversation-{first}").click().run()  # not the open one
+    assert page.query_params["thread"] == second
+    assert page.chat_message[0].markdown[0].value == "question two"
+    assert f"open-{first}" not in [button.key for button in page.button]
+
+    page.button(key=f"delete-conversation-{second}").click().run()  # the open one
+    assert not page.exception
+    assert not page.chat_message
+    assert page.query_params["thread"] not in (first, second)
+    assert "Conversations" not in [heading.value for heading in page.sidebar.subheader]

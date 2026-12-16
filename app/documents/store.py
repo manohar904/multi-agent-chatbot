@@ -92,6 +92,12 @@ class DocumentStore:
         with self._lock, self._db:
             self._delete(thread_id, name)
 
+    def remove_all(self, thread_id: str) -> None:
+        """Delete every document of a conversation, or none of them if that fails."""
+        with self._lock, self._db:
+            for document in self.documents(thread_id):
+                self._delete(thread_id, document.name)
+
     def documents(self, thread_id: str) -> list[Document]:
         """List a conversation's documents, oldest first."""
         sql = "SELECT name, pages FROM documents WHERE thread_id = ? ORDER BY id"

@@ -20,7 +20,7 @@ numpy>=1.26,<3
 pypdf>=6,<8
 
 # Web UI
-streamlit>=1.50,<2
+streamlit>=1.68,<2
 
 # Settings
 pydantic>=2.7,<3

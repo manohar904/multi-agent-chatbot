@@ -21,6 +21,7 @@ from app.chat import (  # noqa: E402
     ToolFinished,
     ToolStarted,
     ToolUse,
+    delete_conversation,
     list_conversations,
     load_turns,
     stream_reply,
@@ -140,19 +141,48 @@ def open_conversation(thread_id: str) -> None:
     st.query_params["thread"] = thread_id
 
 
-def show_conversations(conversations: list[Conversation], thread_id: str) -> None:
-    """List past conversations. The open one has a border."""
+def remove_conversation(graph: CompiledStateGraph, thread_id: str) -> None:
+    """Delete a conversation. If it is the open one, start a new one."""
+    delete_conversation(graph, thread_id)
+    if st.query_params.get("thread") == thread_id:
+        del st.query_params["thread"]
+
+
+def show_conversations(
+    graph: CompiledStateGraph, conversations: list[Conversation], thread_id: str
+) -> None:
+    """List past conversations, to reopen or delete. The open one has a border."""
     if not conversations:
         return
     st.subheader("Conversations")
     for conversation in conversations:
-        st.button(
+        title, menu = st.columns([4, 1], vertical_alignment="center")
+        title.button(
             to_markdown(conversation.title),
             key=f"open-{conversation.thread_id}",
             type="secondary" if conversation.thread_id == thread_id else "tertiary",
             on_click=open_conversation,
             args=(conversation.thread_id,),
         )
+        # With its own state, an open popover closes when its conversation is deleted. Otherwise
+        # the browser would reuse it for the next one, and a double-click would delete both.
+        confirm = menu.popover(
+            "",
+            icon=":material/delete:",
+            type="tertiary",
+            help="Delete",
+            key=f"confirm-{conversation.thread_id}",
+            on_change="rerun",
+        )
+        with confirm:
+            st.write("Delete this conversation and its documents? This can't be undone.")
+            st.button(
+                "Delete",
+                key=f"delete-conversation-{conversation.thread_id}",
+                type="primary",
+                on_click=remove_conversation,
+                args=(graph, conversation.thread_id),
+            )
 
 
 def current_thread_id() -> str:
@@ -179,7 +209,7 @@ def main() -> None:
         thread_id = current_thread_id()
         show_documents(thread_id)
         conversations = list_conversations(graph)
-        show_conversations(conversations, thread_id)
+        show_conversations(graph, conversations, thread_id)
         st.divider()
         st.caption(f"Conversation: {thread_id}")
         st.caption(f"Model provider: {settings.llm_provider}")

@@ -10,11 +10,13 @@ from app.chat import (
     ToolFinished,
     ToolStarted,
     ToolUse,
+    delete_conversation,
     list_conversations,
     load_turns,
     stream_reply,
 )
 from app.config import Settings
+from app.documents.store import get_document_store
 from app.graph import build_graph
 from app.llm import LLMUnavailableError
 from app.memory import get_checkpointer
@@ -90,3 +92,20 @@ def test_lists_conversations_by_latest_use(backend: str, tmp_path, monkeypatch) 
     ]
     monkeypatch.setattr("app.chat.MAX_CONVERSATIONS", 2)
     assert [c.thread_id for c in list_conversations(graph)] == ["a", "c"]
+
+
+@pytest.mark.parametrize("backend", ["memory", "sqlite"])
+def test_deleting_removes_one_conversation_and_its_documents(backend: str, tmp_path) -> None:
+    checkpointer = get_checkpointer(Settings(memory_backend=backend, sqlite_path=tmp_path / "c.db"))
+    graph = build_graph(ScriptedLLM(routes=[to("direct", "Ok")] * 2), checkpointer)
+    store = get_document_store()
+    for thread_id in ("gone", "kept"):
+        list(stream_reply(graph, thread_id, thread_id))
+        store.add(thread_id, "a.txt", b"rent")
+        store.add(thread_id, "b.txt", b"rent")
+    delete_conversation(graph, "gone")
+    assert list_conversations(graph) == [Conversation("kept", "kept")]
+    assert load_turns(graph, "gone") == []
+    assert store.search("gone", "rent") == []
+    assert len(load_turns(graph, "kept")) == 1
+    assert len(store.search("kept", "rent")) == 2

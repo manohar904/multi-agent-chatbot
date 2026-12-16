@@ -10,6 +10,7 @@ from langchain_core.messages import AIMessage, AnyMessage, HumanMessage, ToolMes
 from langgraph.graph.state import CompiledStateGraph
 
 from app.agents.registry import AGENTS
+from app.documents.store import get_document_store
 from app.history import is_answered, split_turns
 from app.memory import recent_thread_ids
 
@@ -144,6 +145,13 @@ def list_conversations(graph: CompiledStateGraph) -> list[Conversation]:
         if turns := load_turns(graph, thread_id):
             found.append(Conversation(thread_id, _shorten(turns[0].question)))
     return found
+
+
+def delete_conversation(graph: CompiledStateGraph, thread_id: str) -> None:
+    """Delete a conversation and its documents for good."""
+    # Documents first: if that fails, the conversation is still listed and can be deleted again.
+    get_document_store().remove_all(thread_id)
+    graph.checkpointer.delete_thread(thread_id)
 
 
 def _shorten(text: str) -> str:
