@@ -3,6 +3,7 @@ import re
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
 from app.graph import build_graph
+from evals import answers
 from evals.answers import CASES_FILE, Case, build_report, check, run_case
 from evals.common import read_cases
 from tests.conftest import ScriptedLLM, to, tool_call
@@ -51,3 +52,23 @@ def test_an_outage_counts_as_a_failure() -> None:
     result = run_case(build_graph(llm), CASE, lambda seconds: None)
     assert result.seconds is None
     assert "no answer" in result.problems[0]
+
+
+def test_sample_files_stay_out_of_the_users_documents(monkeypatch, tmp_path, capsys) -> None:
+    database = tmp_path / "documents.db"
+    monkeypatch.setenv("MEMORY_BACKEND", "sqlite")
+    monkeypatch.setenv("DOCUMENTS_PATH", str(database))
+    monkeypatch.setattr("sys.argv", ["answers", "--agent", "documents", "--delay", "0"])
+    monkeypatch.setattr("sys.stdout.reconfigure", lambda **kwargs: None, raising=False)
+    case = Case(
+        question="rent?", agent="documents", must_match=["100"], tool="search_documents",
+        files=["supply_agreement.pdf"],
+    )  # fmt: skip
+    llm = ScriptedLLM(
+        routes=[to("documents")], replies=[tool_call("search_documents", query="rent"), AIMessage("100")]
+    )
+    monkeypatch.setattr(answers, "read_cases", lambda path, case_type: [case])
+    monkeypatch.setattr(answers, "get_llm", lambda settings: llm)
+    monkeypatch.setattr(answers, "get_backup_llm", lambda settings: None)
+    assert answers.main() == 0  # the tool found the file
+    assert not database.exists()

@@ -22,7 +22,7 @@ from pydantic import BaseModel, ValidationError
 
 from app.agents.router import Route
 from app.chat import thread_config
-from app.config import get_settings
+from app.config import MemoryBackend, get_settings
 from app.documents.store import get_document_store
 from app.graph import build_graph
 from app.history import current_turn
@@ -131,6 +131,7 @@ def main() -> int:
     logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(name)s: %(message)s")
     try:
         settings = get_settings()
+        settings.memory_backend = MemoryBackend.MEMORY  # keep the sample files out of the user's data
         llm = get_llm(settings)
         graph = build_graph(llm, MemorySaver(), get_backup_llm(settings))
     except (ValidationError, LLMConfigError) as exc:
