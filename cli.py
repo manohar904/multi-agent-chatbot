@@ -4,6 +4,7 @@ import argparse
 import logging
 import sys
 import uuid
+from pathlib import Path
 
 from langchain_core.messages import AIMessage, AnyMessage, HumanMessage
 from langgraph.errors import GraphRecursionError
@@ -11,6 +12,8 @@ from pydantic import ValidationError
 
 from app.chat import thread_config
 from app.config import get_settings
+from app.documents.reader import DocumentError
+from app.documents.store import get_document_store
 from app.graph import build_graph
 from app.history import current_turn, split_turns
 from app.llm import LLMConfigError, LLMUnavailableError, get_backup_llm, get_llm
@@ -21,11 +24,23 @@ logger = logging.getLogger("app.cli")
 
 EXIT_COMMANDS = {"exit", "quit"}
 NEW_COMMAND = "/new"
+UPLOAD_COMMAND = "/upload "
 
 
 def new_thread_id() -> str:
     """Return a short random ID that names one conversation."""
     return uuid.uuid4().hex[:8]
+
+
+def upload(path: str, thread_id: str) -> None:
+    """Add a file to this conversation."""
+    try:
+        file = Path(path).expanduser()
+        document = get_document_store().add(thread_id, file.name, file.read_bytes())
+    except (DocumentError, OSError) as exc:
+        print(f"Error: {exc}\n")
+    else:
+        print(f"Added {document.name}. You can now ask about it.\n")
 
 
 def print_tool_calls(messages: list[AnyMessage]) -> None:
@@ -54,7 +69,8 @@ def main() -> int:
 
     saved = graph.get_state(thread_config(thread_id)).values.get("messages", [])
     print(f"Chatting with {settings.llm_provider}.", end=" ")
-    print(f"Type '{NEW_COMMAND}' for a new conversation, 'exit' to quit.")
+    print(f"Type '{NEW_COMMAND}' for a new conversation,", end=" ")
+    print(f"'{UPLOAD_COMMAND}<file>' to add a document, 'exit' to quit.")
     print(f"Conversation {thread_id}. Earlier messages: {len(split_turns(saved))}\n")
     while True:
         try:
@@ -70,6 +86,10 @@ def main() -> int:
         if text.lower() == NEW_COMMAND:
             thread_id = new_thread_id()
             print(f"Conversation {thread_id}\n")
+            continue
+
+        if text.lower().startswith(UPLOAD_COMMAND):
+            upload(text[len(UPLOAD_COMMAND) :].strip().strip('"'), thread_id)
             continue
 
         # The checkpointer loads this thread's history and adds the new message to it.

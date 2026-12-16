@@ -24,12 +24,14 @@ class Agent:
     description: str
     system_prompt: str
     tools: tuple[BaseTool, ...] = ()
+    knows_files: bool = False  # tell this agent the names of the uploaded files
 
     def respond(
         self,
         llm: BaseChatModel,
         messages: Sequence[AnyMessage],
         backup: BaseChatModel | None = None,
+        files: Sequence[str] = (),
     ) -> AIMessage:
         """Answer the conversation, or ask for tool calls that the graph then runs."""
         if self.tools:
@@ -37,6 +39,8 @@ class Agent:
             backup = backup and backup.bind_tools(self.tools)
         # Models don't know today's date, which matters for "latest" questions.
         prompt = f"{self.system_prompt}\n\nToday's date is {date.today():%d %B %Y}."
+        if self.knows_files:
+            prompt += f"\n\nUploaded files: {', '.join(files) or 'none'}."
         if _tool_rounds(messages) >= MAX_TOOL_ROUNDS:
             prompt += f"\n\n{OUT_OF_TOOLS}"
         return invoke_llm(llm, [SystemMessage(prompt), *messages], backup)

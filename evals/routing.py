@@ -42,6 +42,7 @@ class Case(BaseModel):
     expected: Route
     kind: Literal["clear", "tricky", "follow-up"]
     history: list[PastMessage] = []
+    files: list[str] = []  # names of uploaded documents
 
     def messages(self) -> list[AnyMessage]:
         """Return the conversation as the router would receive it."""
@@ -71,7 +72,7 @@ def load_cases(path: Path = CASES_FILE) -> list[Case]:
 def run_case(llm: BaseChatModel, case: Case, sleep: Callable[[float], None] = time.sleep) -> Result:
     """Route one message, waiting and retrying if the provider is unavailable."""
     try:
-        decision = with_retries(lambda: route(llm, case.messages()), sleep)
+        decision = with_retries(lambda: route(llm, case.messages(), files=case.files), sleep)
     except LLMUnavailableError as exc:
         return Result(case, None, str(exc))
     return Result(case, decision.agent.value, decision.reason)

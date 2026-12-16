@@ -19,3 +19,9 @@
 {"question": "Fix the grammar: he go to office yesterday", "agent": "writing", "must_match": ["\\bwent\\b"]}
 {"question": "Translate 'good morning' to French", "agent": "writing", "must_match": ["bonjour"]}
 {"question": "Write a short email asking my manager for two days of leave", "agent": "writing", "must_match": ["\\[[^\\]]+\\]", "leave|time off"]}
+{"question": "What is the monthly fee for Tier 2 support?", "agent": "documents", "must_match": ["450000|4,50,000", "agreement\\.pdf, p\\. 2"], "tool": "search_documents", "files": ["master_services_agreement.pdf"]}
+{"question": "How much notice is needed to terminate for convenience?", "agent": "documents", "must_match": ["\\b90\\b|ninety", "agreement\\.pdf, p\\. 3"], "tool": "search_documents", "files": ["master_services_agreement.pdf"]}
+{"question": "What is the penalty for late delivery, and is there a maximum?", "agent": "documents", "must_match": ["0\\.5 ?%", "10 ?%", "supply_agreement\\.pdf, p\\. 1"], "tool": "search_documents", "files": ["supply_agreement.pdf"]}
+{"question": "How long do I have to pay invoices under each agreement?", "agent": "documents", "must_match": ["\\b45\\b", "\\b60\\b"], "tool": "search_documents", "files": ["master_services_agreement.pdf", "supply_agreement.pdf"]}
+{"question": "What does the agreement say about parental leave?", "agent": "documents", "must_match": ["not (contain|mention|say|include|state|specify|have|find)|no (mention|information|reference)|n't"], "tool": "search_documents", "files": ["master_services_agreement.pdf"]}
+{"question": "Summarise the supply agreement in about 100 words", "agent": "documents", "must_match": ["Brightforge", "Aldermoor"], "tool": "read_document", "files": ["supply_agreement.pdf"]}

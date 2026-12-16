@@ -62,6 +62,7 @@ class Settings(BaseSettings):
 
     memory_backend: MemoryBackend = MemoryBackend.MEMORY
     sqlite_path: Path = PROJECT_ROOT / "data" / "conversations.db"
+    documents_path: Path = PROJECT_ROOT / "data" / "documents.db"
 
     log_level: str = "INFO"
 

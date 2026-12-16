@@ -24,6 +24,8 @@ from app.chat import (  # noqa: E402
     stream_reply,
 )
 from app.config import get_settings  # noqa: E402
+from app.documents.reader import SUPPORTED_TYPES, DocumentError  # noqa: E402
+from app.documents.store import get_document_store  # noqa: E402
 from app.graph import build_graph  # noqa: E402
 from app.llm import LLMConfigError, LLMUnavailableError, get_backup_llm, get_llm  # noqa: E402
 from app.logs import configure_logging  # noqa: E402
@@ -99,6 +101,38 @@ def show_live_reply(graph: CompiledStateGraph, question: str, thread_id: str) ->
                 answer.markdown(to_markdown(reply))
 
 
+def show_documents(thread_id: str) -> None:
+    """Let the user add and remove this conversation's documents."""
+    store = get_document_store()
+    st.subheader("Documents")
+    # The key includes the conversation, so a new one starts with an empty uploader.
+    uploads = st.file_uploader(
+        "Ask questions about a file",
+        type=list(SUPPORTED_TYPES),
+        accept_multiple_files=True,
+        key=f"uploads-{thread_id}",
+    )
+    indexed = st.session_state.setdefault("indexed", set())
+    for file in uploads:
+        if file.file_id in indexed:  # this code runs again on every interaction
+            continue
+        with st.spinner(f"Reading {file.name}..."):
+            try:
+                store.add(thread_id, file.name, file.getvalue())
+            except DocumentError as exc:
+                st.error(str(exc))
+                continue
+        indexed.add(file.file_id)
+
+    for document in store.documents(thread_id):
+        name, button = st.columns([5, 1], vertical_alignment="center")
+        name.caption(document.name + (f" ({document.pages} pages)" if document.pages else ""))
+        if button.button("", icon=":material/delete:", key=f"delete-{document.name}", help="Remove"):
+            store.remove(thread_id, document.name)
+            st.rerun()
+    st.caption("Files stay on this computer, but passages used in answers are sent to the model provider.")
+
+
 def current_thread_id() -> str:
     """Keep the conversation ID in the URL, so refreshing the page doesn't lose the chat."""
     if "thread" not in st.query_params:
@@ -121,13 +155,15 @@ def main() -> None:
         if st.button("New conversation", icon=":material/add:", width="stretch"):
             st.query_params.pop("thread", None)
         thread_id = current_thread_id()
+        show_documents(thread_id)
+        st.divider()
         st.caption(f"Conversation: {thread_id}")
         st.caption(f"Model provider: {settings.llm_provider}")
         st.caption(f"Memory: {settings.memory_backend}")
 
     show_history(graph, thread_id)
 
-    if text := st.chat_input("Ask about code, facts or numbers"):
+    if text := st.chat_input("Ask a question, or about a document you added"):
         st.chat_message("user").markdown(to_markdown(text))
         with st.chat_message("assistant"):
             try:

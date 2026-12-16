@@ -23,6 +23,7 @@ from pydantic import BaseModel, ValidationError
 from app.agents.router import Route
 from app.chat import thread_config
 from app.config import get_settings
+from app.documents.store import get_document_store
 from app.graph import build_graph
 from app.history import current_turn
 from app.llm import LLMConfigError, LLMUnavailableError, get_backup_llm, get_llm
@@ -42,6 +43,7 @@ class Case(BaseModel):
     must_match: list[str]  # regular expressions, all required
     tool: str | None = None
     before: list[str] = []  # earlier messages to send first
+    files: list[str] = []  # documents from evals/files to upload first
 
 
 @dataclass(frozen=True)
@@ -74,7 +76,10 @@ def run_case(
     graph: CompiledStateGraph, case: Case, sleep: Callable[[float], None] = time.sleep
 ) -> Result:
     """Ask the question in a new conversation and check the answer."""
-    config = thread_config(uuid.uuid4().hex)
+    thread_id = uuid.uuid4().hex
+    config = thread_config(thread_id)
+    for name in case.files:
+        get_document_store().add(thread_id, name, (HERE / "files" / name).read_bytes())
     started = 0.0
 
     def ask(text: str) -> dict:
@@ -119,6 +124,7 @@ def main() -> int:
     """Run every case, write the report, and return a process exit code."""
     parser = argparse.ArgumentParser(description="Evaluate the chatbot's answers with the real model.")
     parser.add_argument("--delay", type=float, default=8, help="seconds between questions (default: 8)")
+    parser.add_argument("--agent", type=Route, help="only run this agent's questions; no report is saved")
     args = parser.parse_args()
 
     sys.stdout.reconfigure(encoding="utf-8")
@@ -133,6 +139,8 @@ def main() -> int:
 
     results: list[Result] = []
     cases = read_cases(CASES_FILE, Case)
+    if args.agent:
+        cases = [case for case in cases if case.agent == args.agent]
     for number, case in enumerate(cases, start=1):
         result = run_case(graph, case)
         results.append(result)
@@ -143,8 +151,10 @@ def main() -> int:
 
     model = getattr(llm, "model", None) or getattr(llm, "model_name", None) or "unknown"
     report = build_report(results, f"{settings.llm_provider}: {model}")
-    REPORT_FILE.write_text(report, encoding="utf-8", newline="\n")
-    print(f"\n{report}\nSaved to {REPORT_FILE.relative_to(HERE.parent)}")
+    print(f"\n{report}")
+    if not args.agent:
+        REPORT_FILE.write_text(report, encoding="utf-8", newline="\n")
+        print(f"Saved to {REPORT_FILE.relative_to(HERE.parent)}")
     return 1 if any(r.problems for r in results) else 0
 
 

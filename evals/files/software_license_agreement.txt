@@ -1,0 +1,46 @@
+SAMPLE DOCUMENT - ALL PARTIES AND TERMS ARE FICTIONAL
+
+SOFTWARE LICENSE AND SUBSCRIPTION AGREEMENT
+Agreement No. VSI-LIC-5531
+
+This Software License and Subscription Agreement is made on 1 July 2024 between Veltrix Software Inc., Delaware, USA (the "Licensor") and Aldermoor Industries Private Limited (the "Licensee").
+
+1. Grant of License
+
+1.1 The Licensor grants the Licensee a non-exclusive, non-transferable licence to use the Veltrix Plant Analytics platform for its internal business purposes.
+
+1.2 The licence covers up to five hundred (500) named users. Additional named users may be added at USD 180 per user per year, pro-rated for the remainder of the subscription year.
+
+2. Fees
+
+2.1 The annual subscription fee is USD 72,000, invoiced annually in advance and payable within thirty (30) days of the invoice date.
+
+2.2 The Licensor may increase fees on renewal by no more than five percent (5%) per year.
+
+3. Term and Renewal
+
+3.1 The initial subscription term is one (1) year from the date of this Agreement.
+
+3.2 The subscription renews automatically for successive periods of twelve (12) months unless either party gives written notice of non-renewal at least sixty (60) days before the end of the current term.
+
+4. Audit
+
+4.1 The Licensor may audit the Licensee's use of the software no more than once in any twelve (12) month period, on at least thirty (30) days' written notice, during normal business hours.
+
+4.2 If an audit reveals use beyond the licensed number of named users, the Licensee shall pay for the excess users at the then-current list price.
+
+5. Support and Availability
+
+5.1 The Licensor shall make the platform available 99.9% of the time in each calendar month, excluding scheduled maintenance announced at least five (5) days in advance.
+
+6. Data
+
+6.1 All data uploaded by the Licensee remains the property of the Licensee. On termination the Licensor shall make the data available for export for thirty (30) days and then delete it.
+
+7. Limitation of Liability
+
+7.1 The Licensor's total liability under this Agreement shall not exceed the fees paid by the Licensee in the twelve (12) months before the claim.
+
+8. Governing Law
+
+8.1 This Agreement is governed by the laws of the State of New York, USA.

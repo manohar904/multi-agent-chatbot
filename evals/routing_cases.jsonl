@@ -51,3 +51,13 @@
 {"text": "turn that into a polite email to my manager", "expected": "writing", "kind": "follow-up", "history": [{"role": "user", "content": "What is 15% of 840?"}, {"role": "assistant", "content": "126"}]}
 {"text": "when was she born?", "expected": "research", "kind": "follow-up", "history": [{"role": "user", "content": "Who discovered radium?"}, {"role": "assistant", "content": "Marie Curie, together with Pierre Curie."}]}
 {"text": "great, thanks!", "expected": "direct", "kind": "follow-up", "history": [{"role": "user", "content": "What is 15% of 840?"}, {"role": "assistant", "content": "126"}]}
+{"text": "Summarise the file I uploaded", "expected": "documents", "kind": "clear", "files": ["report.pdf"]}
+{"text": "What does my document say about confidentiality?", "expected": "documents", "kind": "clear", "files": ["nda.pdf"]}
+{"text": "What is the termination notice period in the agreement?", "expected": "documents", "kind": "clear", "files": ["services_agreement.pdf"]}
+{"text": "Can you read a PDF for me and answer questions about it?", "expected": "direct", "kind": "clear", "files": []}
+{"text": "How much is the monthly fee for tier 2?", "expected": "documents", "kind": "tricky", "files": ["services_agreement.pdf"]}
+{"text": "Which one has the longer warranty?", "expected": "documents", "kind": "tricky", "files": ["supplier_a.pdf", "supplier_b.pdf"]}
+{"text": "What is the capital of Australia?", "expected": "research", "kind": "tricky", "files": ["services_agreement.pdf"]}
+{"text": "What is 12% of 5,600?", "expected": "math", "kind": "tricky", "files": ["invoice.pdf"]}
+{"text": "Write a Python function that reads a PDF file", "expected": "coding", "kind": "tricky", "files": ["report.pdf"]}
+{"text": "is there a maximum?", "expected": "documents", "kind": "follow-up", "files": ["supply_agreement.pdf"], "history": [{"role": "user", "content": "What is the penalty for late delivery?"}, {"role": "assistant", "content": "0.5% per week, up to 10% [supply_agreement.pdf, p. 1]."}]}

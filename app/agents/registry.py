@@ -6,6 +6,7 @@ The router prompt, the routing options and the graph are all built from this reg
 
 from app.agents.base import Agent
 from app.agents.coding_agent import coding_agent
+from app.agents.document_agent import document_agent
 from app.agents.math_agent import math_agent
 from app.agents.research_agent import research_agent
 from app.agents.travel_agent import travel_agent
@@ -19,6 +20,7 @@ AGENTS: dict[str, Agent] = {
         math_agent,
         travel_agent,
         writing_agent,
+        document_agent,
     )
 }
 

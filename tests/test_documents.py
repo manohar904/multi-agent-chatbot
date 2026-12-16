@@ -1,0 +1,133 @@
+from io import BytesIO
+from pathlib import Path
+
+import pytest
+from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+from pypdf import PdfWriter
+
+from app.chat import thread_config
+from app.documents import reader
+from app.documents.reader import DocumentError, read_chunks
+from app.documents.store import Document, DocumentStore, get_document_store
+from app.graph import build_graph
+from app.tools.documents import read_document, search_documents
+from evals.common import read_cases
+from evals.retrieval import CASES_FILE, Case, rank_of_answer
+from tests.conftest import ScriptedLLM, WordEmbedder, to, tool_call
+
+SAMPLE = Path(__file__).parents[1] / "evals" / "files" / "supply_agreement.pdf"
+
+
+@pytest.fixture
+def store() -> DocumentStore:
+    return get_document_store()
+
+
+def blank_pdf(password: str = "") -> bytes:
+    writer, buffer = PdfWriter(), BytesIO()
+    writer.add_blank_page(width=100, height=100)
+    if password:
+        writer.encrypt(password, algorithm="RC4-128")
+    writer.write(buffer)
+    return buffer.getvalue()
+
+
+def test_pdf_chunks_keep_their_page_numbers() -> None:
+    chunks = read_chunks(SAMPLE.name, SAMPLE.read_bytes())
+    warranty = next(chunk for chunk in chunks if "eighteen (18) months" in " ".join(chunk.text.split()))
+    assert warranty.page == 2
+    assert {chunk.page for chunk in chunks} == {1, 2}
+
+
+@pytest.mark.parametrize(
+    ("name", "data", "message"),
+    [
+        ("a.exe", b"x", "can't be read"),
+        ("a.pdf", b"not a pdf", "damaged"),
+        ("a.pdf", blank_pdf(), "no readable text"),
+        ("a.pdf", blank_pdf("secret"), "password-protected"),
+        ("a.txt", b"  \n ", "no readable text"),
+        ("a.txt", b"\xff\xfe\x00", "UTF-8"),
+        ("a.txt", b"x" * (reader.MAX_FILE_MB * 1024 * 1024 + 1), "larger than"),
+    ],
+)
+def test_unusable_files_are_explained(name: str, data: bytes, message: str) -> None:
+    with pytest.raises(DocumentError, match=message):
+        read_chunks(name, data)
+
+
+def test_search_finds_the_matching_document(store: DocumentStore) -> None:
+    store.add("t", "cats.txt", b"Cats sleep for most of the day.")
+    store.add("t", "rent.txt", b"The rent is due on the first of the month.")
+    assert store.search("t", "When is the rent due?")[0].label == "rent.txt"
+
+
+def test_conversations_cannot_see_each_others_documents(store: DocumentStore) -> None:
+    store.add("mine", "a.txt", b"secret plan")
+    assert store.search("other", "secret plan") == []
+    assert store.documents("other") == []
+    assert store.passages("other", "a.txt") == []
+    store.remove("other", "a.txt")
+    assert store.documents("mine") == [Document("a.txt", None)]
+
+
+def test_uploading_again_replaces_and_removing_deletes(store: DocumentStore) -> None:
+    store.add("t", "a.txt", b"old text")
+    store.add("t", "a.txt", b"new words")
+    assert [p.text for p in store.passages("t", "a.txt")] == ["new words"]
+    store.remove("t", "a.txt")
+    assert store.search("t", "old new text words") == []
+
+
+@pytest.mark.parametrize("query", ['"', "a AND (b OR", "NEAR/2 *", "", "रेंट"])
+def test_odd_queries_do_not_break_the_keyword_search(store: DocumentStore, query: str) -> None:
+    store.add("t", "a.txt", b"some text")
+    assert len(store.search("t", query)) == 1
+
+
+def test_documents_survive_a_restart(tmp_path: Path) -> None:
+    for _ in range(2):
+        disk = DocumentStore(WordEmbedder(), tmp_path / "data" / "d.db")
+        if not disk.documents("t"):
+            disk.add("t", "a.txt", b"kept on disk")
+        assert disk.search("t", "kept")[0].text == "kept on disk"
+        disk.close()
+
+
+def test_a_long_document_is_read_in_parts(store: DocumentStore, monkeypatch: pytest.MonkeyPatch) -> None:
+    store.add("t", SAMPLE.name, SAMPLE.read_bytes())
+    monkeypatch.setattr("app.tools.documents.MAX_READ_CHARS", 1500)
+    first = read_document.invoke({"file_name": SAMPLE.name}, thread_config("t"))
+    assert "Continue with first_page=2" in first
+    rest = read_document.invoke({"file_name": SAMPLE.name, "first_page": 2}, thread_config("t"))
+    assert f"[{SAMPLE.name}, p. 2]" in rest
+    assert f"[{SAMPLE.name}, p. 1]" not in rest
+
+
+def test_tools_explain_missing_documents(store: DocumentStore) -> None:
+    with pytest.raises(ValueError, match="no documents"):
+        search_documents.invoke({"query": "q"}, thread_config("empty"))
+    store.add("t", "a.txt", b"x")
+    with pytest.raises(ValueError, match=r"Uploaded files: a\.txt"):
+        read_document.invoke({"file_name": "b.txt"}, thread_config("t"))
+
+
+def test_the_agent_searches_only_its_own_conversation(store: DocumentStore) -> None:
+    store.add("t", "mine.txt", b"rent is 100")
+    store.add("other", "theirs.txt", b"rent is 999")
+    llm = ScriptedLLM(
+        routes=[to("documents")], replies=[tool_call("search_documents", query="rent"), AIMessage("100")]
+    )
+    result = build_graph(llm).invoke({"messages": [HumanMessage("rent?")]}, thread_config("t"))
+    [found] = [m.text for m in result["messages"] if isinstance(m, ToolMessage)]
+    assert "rent is 100" in found
+    assert "999" not in found
+    for prompt in (llm._router_inputs[0][0], llm._agent_inputs[0][0]):
+        assert "Uploaded files: mine.txt." in prompt.text
+
+
+def test_the_retrieval_cases_match_the_sample_files(store: DocumentStore) -> None:
+    for file in SAMPLE.parent.iterdir():
+        store.add("t", file.name, file.read_bytes())
+    for case in read_cases(CASES_FILE, Case):
+        assert rank_of_answer(case, store.passages("t", case.document)), case.question

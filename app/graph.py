@@ -10,6 +10,7 @@ from typing import Any
 
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage
+from langchain_core.runnables import RunnableConfig
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.state import CompiledStateGraph
@@ -19,6 +20,7 @@ from app.agents.base import Agent
 from app.agents.registry import AGENTS
 from app.agents.router import DIRECT, RouteDecision, route
 from app.agents.small_talk import quick_reply
+from app.documents.store import get_document_store
 from app.history import current_turn, model_view
 from app.sources import with_sources
 from app.state import ChatState
@@ -75,11 +77,12 @@ def _describe_tool_error(exc: Exception) -> str:
 
 
 def _router_node(llm: BaseChatModel, backup: BaseChatModel | None) -> Node:
-    def node(state: ChatState) -> dict:
+    def node(state: ChatState, config: RunnableConfig) -> dict:
         if reply := quick_reply(state["messages"][-1].text):
             decision = RouteDecision(reason="A common greeting.", agent=DIRECT, reply=reply)
         else:
-            decision = route(llm, model_view(state["messages"]), backup)
+            files = _uploaded_files(config)
+            decision = route(llm, model_view(state["messages"]), backup, files)
         update = {"agent": decision.agent.value, "route_reason": decision.reason}
         if decision.agent == DIRECT:
             update["messages"] = [_label(AIMessage(decision.reply), update)]
@@ -88,9 +91,15 @@ def _router_node(llm: BaseChatModel, backup: BaseChatModel | None) -> Node:
     return node
 
 
+def _uploaded_files(config: RunnableConfig) -> list[str]:
+    thread_id = config["configurable"].get("thread_id")  # absent without a checkpointer
+    return [d.name for d in get_document_store().documents(thread_id)] if thread_id else []
+
+
 def _agent_node(agent: Agent, llm: BaseChatModel, backup: BaseChatModel | None) -> Node:
-    def node(state: ChatState) -> dict:
-        reply = agent.respond(llm, model_view(state["messages"]), backup)
+    def node(state: ChatState, config: RunnableConfig) -> dict:
+        files = _uploaded_files(config) if agent.knows_files else ()
+        reply = agent.respond(llm, model_view(state["messages"]), backup, files)
         reply = with_sources(reply, current_turn(state["messages"]))
         return {"messages": [_label(reply, state)]}
 

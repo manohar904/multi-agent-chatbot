@@ -1,7 +1,9 @@
 """Shared fixtures. The tests need no API key, no .env file and no network."""
 
+import zlib
 from collections.abc import Iterator
 
+import numpy as np
 import pytest
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, AIMessageChunk, BaseMessage
@@ -11,6 +13,7 @@ from pydantic import PrivateAttr
 
 from app.agents.router import RouteDecision
 from app.config import Settings, get_settings
+from app.documents import store
 
 
 @pytest.fixture(autouse=True)
@@ -19,9 +22,25 @@ def isolated_settings(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     monkeypatch.setitem(Settings.model_config, "env_file", None)
     for name in Settings.model_fields:
         monkeypatch.delenv(name.upper(), raising=False)
+    monkeypatch.setattr(store, "LocalEmbedder", lambda cache_dir: WordEmbedder())
     get_settings.cache_clear()
+    store.get_document_store.cache_clear()
     yield
     get_settings.cache_clear()
+    store.get_document_store.cache_clear()
+
+
+class WordEmbedder:
+    """A fake embedding model: texts that share words get similar vectors."""
+
+    def embed_passages(self, texts) -> np.ndarray:
+        return np.array([self.embed_query(text) for text in texts], dtype=np.float32)
+
+    def embed_query(self, text: str) -> np.ndarray:
+        vector = np.zeros(64, dtype=np.float32)
+        for word in text.lower().split():
+            vector[zlib.crc32(word.encode()) % 64] += 1
+        return vector / max(float(np.linalg.norm(vector)), 1.0)
 
 
 class ScriptedLLM(BaseChatModel):

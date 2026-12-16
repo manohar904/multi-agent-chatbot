@@ -1,0 +1,20 @@
+{"question": "What is the notice period to end the services agreement without a reason?", "document": "master_services_agreement.pdf", "page": 3, "contains": "ninety (90) days"}
+{"question": "What is the maximum amount Kestrel can be liable for?", "document": "master_services_agreement.pdf", "page": 3, "contains": "twelve (12) months immediately"}
+{"question": "How fast must priority 1 incidents be answered?", "document": "master_services_agreement.pdf", "page": 1, "contains": "thirty (30) minutes"}
+{"question": "What happens if uptime drops below 99.5%?", "document": "master_services_agreement.pdf", "page": 1, "contains": "Service Credits"}
+{"question": "How much does SAP application support cost each month?", "document": "master_services_agreement.pdf", "page": 2, "contains": "4,50,000"}
+{"question": "How soon must a data leak be reported?", "document": "master_services_agreement.pdf", "page": 2, "contains": "twenty-four (24) hours"}
+{"question": "Where are disputes arbitrated?", "document": "master_services_agreement.pdf", "page": 3, "contains": "arbitration in Bengaluru"}
+{"question": "Who owns the deliverables?", "document": "master_services_agreement.pdf", "page": 2, "contains": "vest in the Customer"}
+{"question": "Price of part CV-12", "document": "supply_agreement.pdf", "page": 1, "contains": "18,500.00"}
+{"question": "What is the penalty for late delivery of components?", "document": "supply_agreement.pdf", "page": 1, "contains": "0.5% of the value"}
+{"question": "How long is the warranty on the goods?", "document": "supply_agreement.pdf", "page": 2, "contains": "eighteen (18) months"}
+{"question": "When does the buyer have to pay the supplier's invoices?", "document": "supply_agreement.pdf", "page": 2, "contains": "sixty (60) days"}
+{"question": "Can the buyer send back an entire batch?", "document": "supply_agreement.pdf", "page": 2, "contains": "reject the whole batch"}
+{"question": "ENG-SPEC-220", "document": "supply_agreement.pdf", "page": 1, "contains": "ENG-SPEC-220"}
+{"question": "How many people may use the analytics platform?", "document": "software_license_agreement.txt", "contains": "five hundred (500)"}
+{"question": "What does an extra user cost?", "document": "software_license_agreement.txt", "contains": "USD 180"}
+{"question": "How do I stop the software subscription from renewing?", "document": "software_license_agreement.txt", "contains": "sixty (60) days before"}
+{"question": "How often can Veltrix inspect our usage?", "document": "software_license_agreement.txt", "contains": "no more than once"}
+{"question": "What happens to our data after the contract ends?", "document": "software_license_agreement.txt", "contains": "available for export"}
+{"question": "Which state's law applies to the software licence?", "document": "software_license_agreement.txt", "contains": "New York"}

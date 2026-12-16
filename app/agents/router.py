@@ -48,11 +48,19 @@ ROUTER_PROMPT = _build_prompt()
 
 
 def route(
-    llm: BaseChatModel, messages: Sequence[BaseMessage], backup: BaseChatModel | None = None
+    llm: BaseChatModel,
+    messages: Sequence[BaseMessage],
+    backup: BaseChatModel | None = None,
+    files: Sequence[str] = (),
 ) -> RouteDecision:
-    """Classify the latest message. An unusable answer goes to the fallback agent."""
+    """Classify the latest message. An unusable answer goes to the fallback agent.
+
+    `files` are the names of the uploaded documents. Without them, the router couldn't tell
+    that "what is the notice period?" is about a contract.
+    """
     try:
-        prompt = [SystemMessage(ROUTER_PROMPT), *messages]
+        uploaded = f"\n\nUploaded files: {', '.join(files) or 'none'}."
+        prompt = [SystemMessage(ROUTER_PROMPT + uploaded), *messages]
         decision = invoke_structured(llm, RouteDecision, prompt, backup)
     except StructuredOutputError as exc:
         logger.warning("%s. Using the %s agent.", exc, FALLBACK_AGENT)
