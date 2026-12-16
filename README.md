@@ -2,7 +2,7 @@
 
 [![Tests](https://github.com/manohar904/multi-agent-chatbot/actions/workflows/tests.yml/badge.svg)](https://github.com/manohar904/multi-agent-chatbot/actions/workflows/tests.yml)
 
-A chatbot built with Python and LangGraph. A router agent reads each message and hands it to a coding, research, math, travel or writing specialist. Specialists can call tools, and the conversation is remembered between messages.
+A chatbot built with Python and LangGraph. A router agent reads each message and hands it to a coding, research, math, travel, writing or document specialist. Specialists can call tools, and the conversation is remembered between messages.
 
 ![Web chat showing the agent, its tool call and the answer](docs/screenshot.png)
 
@@ -10,6 +10,7 @@ A chatbot built with Python and LangGraph. A router agent reads each message and
 
 - **Routing with structured output:** the router returns a Pydantic object, so it can only choose an agent that exists. It answers small talk itself, and common greetings need no model call.
 - **Tool calling:** free web search, a safe calculator and list statistics. Tool errors go back to the model, so it can correct its input.
+- **Questions about your files:** upload PDF, text or Markdown files and ask about them. Answers cite the file and page. Search combines meaning and keywords, and its index stays on your computer.
 - **Conversation memory:** each conversation has a thread ID and is kept in memory or in SQLite.
 - **Five model providers:** Gemini, Ollama, Anthropic, OpenAI and Azure OpenAI, chosen in `.env`.
 - **Two interfaces:** a Streamlit web chat with streaming replies, and a command-line chat.
@@ -28,14 +29,18 @@ flowchart TD
     Router --> Math["Math agent"]
     Router --> Travel["Travel agent"]
     Router --> Writing["Writing agent"]
+    Router --> Documents["Document agent"]
     Research <--> Search["web_search"]
     Travel <--> Search
     Math <--> Calc["calculate<br/>summarize_numbers"]
+    Documents <--> Files["search_documents<br/>read_document"]
+    Files <--> Store[("Document store<br/>memory or SQLite")]
     Coding --> Done
     Research --> Done
     Math --> Done
     Travel --> Done
     Writing --> Done
+    Documents --> Done
     Memory[("Checkpointer<br/>memory or SQLite")] -.->|saves state after each step| Router
 ```
 
@@ -43,7 +48,8 @@ flowchart TD
 |---|---|
 | `app/graph.py` | Connects the router, agents and tools |
 | `app/agents/` | The router, the specialists and the registry that lists them |
-| `app/tools/` | Web search and the calculator |
+| `app/tools/` | Web search, the calculator and document search |
+| `app/documents/` | Reads uploaded files, splits them into passages and searches them |
 | `app/llm.py` | `get_llm()`, the only place that knows the provider |
 | `app/errors.py` | Turns provider errors into plain messages |
 | `app/history.py` | Chooses which past messages the models see |
@@ -51,7 +57,7 @@ flowchart TD
 | `app/chat.py` | Turns the graph's stream into simple events for user interfaces |
 | `app/race.py` | Starts the backup model when the main one is slow or fails |
 | `app/sources.py` | Adds search links to answers that don't cite any |
-| `evals/` | Measures routing and answers with the real model |
+| `evals/` | Measures routing, answers and document search |
 
 ## Setup
 
@@ -80,6 +86,23 @@ Try these in order:
 4. `What is the latest stable version of Python?`
 5. `Plan a 2-day trip to Hampi from Bengaluru`
 
+## Ask about your files
+
+In the web chat, add files in the sidebar. On the command line, use:
+
+| Command | Purpose |
+|---|---|
+| `/upload <file>` | Add a file, or replace one with the same name |
+| `/files` | List this conversation's files |
+| `/remove <file name>` | Delete a file from this conversation |
+
+To try it, upload `evals/files/supply_agreement.pdf`, a fictional contract, and ask `What is the penalty for late delivery?`
+
+- Files can be up to 10 MB, and PDFs up to 300 pages.
+- Each conversation sees only its own files.
+- The first upload downloads a search model of about 65 MB, which then runs on your computer.
+- The passages used in an answer are sent to your model provider, so don't upload confidential files if you use Gemini's free tier.
+
 ## Configuration
 
 Set these in `.env`, then restart the app.
@@ -88,7 +111,7 @@ Set these in `.env`, then restart the app.
 |---|---|---|
 | `LLM_PROVIDER` | `gemini` | `gemini`, `ollama`, `anthropic`, `openai` or `azure_openai` |
 | `LLM_MODEL` | depends on the provider | Required for `openai`. Not used by `azure_openai`, which uses its deployment name |
-| `MEMORY_BACKEND` | `memory` | `sqlite` keeps conversations after a restart |
+| `MEMORY_BACKEND` | `memory` | `sqlite` keeps conversations and uploaded documents after a restart |
 | `SEARCH_BACKEND` | `duckduckgo,yahoo` | Search engines to use |
 | `LLM_BACKUP_MODEL` | `gemini-3.1-flash-lite` for Gemini, none for others | Another model from the same provider. `none` turns it off. Not available for `azure_openai` |
 | `LLM_BACKUP_AFTER_SECONDS` | `6` | How long the router waits before also asking the backup |
@@ -132,9 +155,9 @@ The tests use a scripted fake model, so they need no API key or network. GitHub 
 uv run python -m evals.routing
 ```
 
-This sends 53 labelled messages to the real router and compares its choices with the expected agents. The messages include tricky ones ("Write a program that calculates the EMI for a loan" is coding, not math) and follow-ups ("make it cheaper"). It uses your API quota and takes several minutes.
+This sends 63 labelled messages to the real router and compares its choices with the expected agents. The messages include tricky ones ("Write a program that calculates the EMI for a loan" is coding, not math) and follow-ups ("make it cheaper"). It uses your API quota and takes several minutes.
 
-Latest result: **53 of 53 correct** with `gemini-flash-lite-latest` on 16 December 2026. See the [full report](evals/routing_results.md).
+Latest result: **63 of 63 correct** with `gemini-flash-lite-latest` on 16 December 2026. See the [full report](evals/routing_results.md).
 
 This is a small set written by the project's author, so it catches regressions but doesn't prove that routing is perfect. It checks only the choice of agent, not the quality of the answers. To extend it, add lines to `evals/routing_cases.jsonl`, ideally real messages that were routed wrongly.
 
@@ -144,7 +167,17 @@ This is a small set written by the project's author, so it catches regressions b
 uv run python -m evals.answers
 ```
 
-This asks the whole chatbot 21 questions and checks each answer for the right facts, agent, tool and source links. Latest result: **21 of 21 passed** on 16 December 2026. See the [full report](evals/answer_results.md). The checks look for key facts, so they don't judge style or every detail.
+This asks the whole chatbot 27 questions, 6 of them about uploaded files, and checks each answer for the right facts, agent, tool and source links. Latest result: **27 of 27 passed** on 16 December 2026. See the [full report](evals/answer_results.md). The checks look for key facts, so they don't judge style or every detail.
+
+## Retrieval evaluation
+
+```bash
+uv run python -m evals.retrieval
+```
+
+This checks whether document search finds the passage that answers each of 20 questions about 3 fictional contracts. It needs no API key. The agent receives the top 5 passages, and the right one was among them for **20 of 20** questions. See the [full report](evals/retrieval_results.md).
+
+On this small set, searching by meaning alone ranked slightly better than the combined search the app uses (mean reciprocal rank 0.83 against 0.79). Both found every answer in the top 5.
 
 ## Speed
 
@@ -161,6 +194,8 @@ In a test of 24 messages on Gemini's free tier, the median full reply took 4.2 s
 
 - Free search engines often block automated requests. The app then uses Wikipedia, which may be less current. A production app should use a search API.
 - The web app has no login, so it only accepts connections from your own computer.
-- SQLite conversations are stored unencrypted in `data/`.
+- With SQLite, conversations and document text are stored unencrypted in `data/`.
+- Scanned PDFs aren't supported, because there is no text recognition. The document search model is made for English.
+- A very long document can't be read whole in one reply, because each agent has a limit of 3 rounds of tool calls.
 - Answers can be wrong. Links added by the code are pages the search found, not proof of each statement.
 - The backup comes from the same provider, so it doesn't help if the whole provider is down.

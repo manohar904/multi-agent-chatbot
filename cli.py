@@ -24,7 +24,9 @@ logger = logging.getLogger("app.cli")
 
 EXIT_COMMANDS = {"exit", "quit"}
 NEW_COMMAND = "/new"
-UPLOAD_COMMAND = "/upload "
+UPLOAD_COMMAND = "/upload"
+FILES_COMMAND = "/files"
+REMOVE_COMMAND = "/remove"
 
 
 def new_thread_id() -> str:
@@ -41,6 +43,41 @@ def upload(path: str, thread_id: str) -> None:
         print(f"Error: {exc}\n")
     else:
         print(f"Added {document.name}. You can now ask about it.\n")
+
+
+def list_files(thread_id: str) -> None:
+    """Show this conversation's documents."""
+    documents = get_document_store().documents(thread_id)
+    for document in documents:
+        print(f"  {document.name}" + (f" ({document.pages} pages)" if document.pages else ""))
+    print("" if documents else f"No documents. Add one with {UPLOAD_COMMAND} <file>.\n")
+
+
+def remove(name: str, thread_id: str) -> None:
+    """Delete a document from this conversation."""
+    store = get_document_store()
+    if name in [document.name for document in store.documents(thread_id)]:
+        store.remove(thread_id, name)
+        print(f"Removed {name}.\n")
+    else:
+        print(f"Error: there is no document called {name}. Type {FILES_COMMAND} to list them.\n")
+
+
+def run_file_command(text: str, thread_id: str) -> bool:
+    """Run a document command. Return False if the text isn't one."""
+    command, _, argument = text.partition(" ")
+    command, argument = command.lower(), argument.strip().strip('"')
+    if command == FILES_COMMAND:
+        list_files(thread_id)
+    elif command in (UPLOAD_COMMAND, REMOVE_COMMAND) and not argument:
+        print(f"Usage: {command} <file>\n")
+    elif command == UPLOAD_COMMAND:
+        upload(argument, thread_id)
+    elif command == REMOVE_COMMAND:
+        remove(argument, thread_id)
+    else:
+        return False
+    return True
 
 
 def print_tool_calls(messages: list[AnyMessage]) -> None:
@@ -70,7 +107,8 @@ def main() -> int:
     saved = graph.get_state(thread_config(thread_id)).values.get("messages", [])
     print(f"Chatting with {settings.llm_provider}.", end=" ")
     print(f"Type '{NEW_COMMAND}' for a new conversation,", end=" ")
-    print(f"'{UPLOAD_COMMAND}<file>' to add a document, 'exit' to quit.")
+    print("'exit' to quit.")
+    print(f"Documents: {UPLOAD_COMMAND} <file>, {FILES_COMMAND}, {REMOVE_COMMAND} <file>")
     print(f"Conversation {thread_id}. Earlier messages: {len(split_turns(saved))}\n")
     while True:
         try:
@@ -88,8 +126,7 @@ def main() -> int:
             print(f"Conversation {thread_id}\n")
             continue
 
-        if text.lower().startswith(UPLOAD_COMMAND):
-            upload(text[len(UPLOAD_COMMAND) :].strip().strip('"'), thread_id)
+        if run_file_command(text, thread_id):
             continue
 
         # The checkpointer loads this thread's history and adds the new message to it.

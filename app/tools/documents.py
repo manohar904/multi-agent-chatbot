@@ -21,10 +21,13 @@ def search_documents(query: str, config: RunnableConfig) -> str:
 
 
 @tool
-def read_document(file_name: str, config: RunnableConfig, first_page: int = 1) -> str:
+def read_document(
+    file_name: str, config: RunnableConfig, first_page: int = 1, first_passage: int = 1
+) -> str:
     """Read a document from start to end, for a summary or a question about the whole document.
 
-    Long documents are cut off. The result then says which page to continue from.
+    Use first_page to start at a page. Long documents are cut off. The result then says which
+    first_passage to continue from.
     """
     store, thread_id = get_document_store(), _thread_id(config)
     names = [document.name for document in store.documents(thread_id)]
@@ -33,16 +36,17 @@ def read_document(file_name: str, config: RunnableConfig, first_page: int = 1) -
 
     shown: list[Passage] = []
     size = 0
-    for passage in store.passages(thread_id, file_name):
-        if passage.page and passage.page < first_page:
+    # Passages are numbered because text files have no pages, and one page can exceed the limit.
+    for number, passage in enumerate(store.passages(thread_id, file_name), start=1):
+        if number < first_passage or (passage.page and passage.page < first_page):
             continue
         size += len(passage.text)
         if size > MAX_READ_CHARS:
-            where = f" Continue with first_page={passage.page}." if passage.page else ""
-            return f"{_format(shown)}\n\n(Cut off here: the document is longer.{where})"
+            more = f"Continue with first_passage={number}."
+            return f"{_format(shown)}\n\n(Cut off here: the document is longer. {more})"
         shown.append(passage)
     if not shown:
-        raise ValueError(f"{file_name} has no text from page {first_page}")
+        raise ValueError(f"{file_name} has no text from page {first_page}, passage {first_passage}")
     return _format(shown)
 
 

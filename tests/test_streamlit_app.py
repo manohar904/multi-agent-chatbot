@@ -6,6 +6,7 @@ from langchain_core.messages import AIMessage
 from streamlit.testing.v1 import AppTest
 
 import app.llm
+from app.documents.store import get_document_store
 from tests.conftest import ScriptedLLM, to, tool_call
 
 APP = str(Path(__file__).resolve().parents[1] / "ui" / "streamlit_app.py")
@@ -38,3 +39,16 @@ def test_shows_a_clear_error(monkeypatch) -> None:
     page.chat_input[0].set_value("how are you?").run()
     assert not page.exception
     assert "longer than 60 seconds" in page.error[0].value
+
+
+def test_lists_and_removes_documents(monkeypatch) -> None:
+    page = start(monkeypatch, ScriptedLLM())
+    thread_id = page.query_params["thread"]
+    store = get_document_store()
+    store.add(thread_id, "lease.txt", b"The rent is 100.")
+    page.run()
+    assert "lease.txt" in [caption.value for caption in page.sidebar.caption]
+    page.button(key="delete-lease.txt").click().run()
+    assert not page.exception
+    assert "lease.txt" not in [caption.value for caption in page.sidebar.caption]
+    assert store.documents(thread_id) == []

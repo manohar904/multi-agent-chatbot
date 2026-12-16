@@ -1,3 +1,4 @@
+import re
 from io import BytesIO
 from pathlib import Path
 
@@ -7,6 +8,7 @@ from pypdf import PdfWriter
 
 from app.chat import thread_config
 from app.documents import reader
+from app.documents.embedder import LocalEmbedder
 from app.documents.reader import DocumentError, read_chunks
 from app.documents.store import Document, DocumentStore, get_document_store
 from app.graph import build_graph
@@ -94,14 +96,40 @@ def test_documents_survive_a_restart(tmp_path: Path) -> None:
         disk.close()
 
 
-def test_a_long_document_is_read_in_parts(store: DocumentStore, monkeypatch: pytest.MonkeyPatch) -> None:
-    store.add("t", SAMPLE.name, SAMPLE.read_bytes())
+@pytest.mark.parametrize("name", [SAMPLE.name, "software_license_agreement.txt"])
+def test_a_long_document_is_read_in_parts(
+    store: DocumentStore, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    store.add("t", name, (SAMPLE.parent / name).read_bytes())
     monkeypatch.setattr("app.tools.documents.MAX_READ_CHARS", 1500)
-    first = read_document.invoke({"file_name": SAMPLE.name}, thread_config("t"))
-    assert "Continue with first_page=2" in first
+    parts, following = [], 1
+    while following:
+        args = {"file_name": name, "first_passage": following}
+        parts.append(read_document.invoke(args, thread_config("t")))
+        more = re.search(r"Continue with first_passage=(\d+)", parts[-1])
+        assert not more or int(more[1]) > following  # always moves forward
+        following = int(more[1]) if more else None
+    assert len(parts) > 1
+    for passage in store.passages("t", name):
+        assert sum(passage.text in part for part in parts) == 1
+
+
+def test_reading_can_start_at_a_page(store: DocumentStore) -> None:
+    store.add("t", SAMPLE.name, SAMPLE.read_bytes())
     rest = read_document.invoke({"file_name": SAMPLE.name, "first_page": 2}, thread_config("t"))
     assert f"[{SAMPLE.name}, p. 2]" in rest
     assert f"[{SAMPLE.name}, p. 1]" not in rest
+
+
+def test_a_failed_model_download_is_explained(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def fail(*args, **kwargs):
+        raise ValueError("Could not load model from any source.")
+
+    monkeypatch.setattr("fastembed.TextEmbedding", fail)
+    disk = DocumentStore(LocalEmbedder(tmp_path))
+    with pytest.raises(DocumentError, match="internet connection"):
+        disk.add("t", "a.txt", b"text")
+    assert disk.documents("t") == []
 
 
 def test_tools_explain_missing_documents(store: DocumentStore) -> None:
