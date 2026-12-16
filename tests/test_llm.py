@@ -9,12 +9,13 @@ from langchain_core.exceptions import (
     ModelRateLimitError,
     ModelTimeoutError,
 )
-from langchain_core.messages import AIMessage, HumanMessage
+from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
 from app.config import Provider, Settings
 from app.errors import explain
+from app.graph import build_graph
 from app.llm import LLMConfigError, LLMUnavailableError, get_backup_llm, get_llm, invoke_llm
-from tests.conftest import ScriptedLLM
+from tests.conftest import ScriptedLLM, to, tool_call
 
 ALL_KEYS = {
     "google_api_key": "x", "anthropic_api_key": "x", "openai_api_key": "x", "azure_openai_api_key": "x",
@@ -107,3 +108,43 @@ def test_token_usage_is_logged(caplog: pytest.LogCaptureFixture) -> None:
     with caplog.at_level(logging.INFO, logger="app"):
         invoke_llm(ScriptedLLM(replies=[AIMessage("hi", usage_metadata=usage)]), [HumanMessage("q")])
     assert "input=3 output=2 total=5" in caplog.text
+
+
+@pytest.mark.parametrize("provider", [p for p in Provider if p is not Provider.GEMINI])
+def test_the_backup_can_come_from_another_provider(provider: Provider) -> None:
+    settings = Settings(llm_backup_provider=provider, llm_backup_model="other", **ALL_KEYS)
+    expected = get_llm(Settings(llm_provider=provider, llm_model="m", **ALL_KEYS))
+    assert type(get_backup_llm(settings)) is type(expected)
+    assert get_llm(settings).timeout == 30
+
+
+def test_another_providers_backup_uses_its_default_model() -> None:
+    assert get_backup_llm(Settings(llm_backup_provider="anthropic", **ALL_KEYS)).model == "claude-opus-5-5"
+    off = Settings(llm_backup_provider="anthropic", llm_backup_model="none", **ALL_KEYS)
+    assert get_backup_llm(off) is None
+
+
+@pytest.mark.parametrize(
+    ("provider", "missing"), [("openai", "LLM_BACKUP_MODEL"), ("anthropic", "ANTHROPIC_API_KEY")]
+)
+def test_missing_backup_settings_are_named(provider: str, missing: str) -> None:
+    with pytest.raises(LLMConfigError, match=missing):
+        get_backup_llm(Settings(google_api_key="x", llm_backup_provider=provider))
+
+
+def test_providers_get_each_others_tool_calls_as_text(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("LLM_BACKUP_PROVIDER", "anthropic")
+    down = ModelAPIError("503")
+    main = ScriptedLLM(routes=[to("math")], replies=[tool_call("calculate", expression="6*7"), down, down])
+    backup = ScriptedLLM(replies=[tool_call("calculate", expression="42*2"), AIMessage("84")])
+    result = build_graph(main, backup=backup).invoke({"messages": [HumanMessage("q")]})
+    assert result["messages"][-1].text == "84"
+
+    def kinds(messages: list) -> list[str]:
+        return [type(m).__name__ for m in messages[1:]]
+
+    # The main model made the first call, and the backup made the second.
+    assert kinds(main._agent_inputs[2]) == ["HumanMessage", "AIMessage", "ToolMessage", "HumanMessage"]
+    assert kinds(backup._agent_inputs[1]) == ["HumanMessage", "HumanMessage", "AIMessage", "ToolMessage"]
+    assert backup._agent_inputs[1][2].text == "[Result of the tool calculate with {'expression': '6*7'}]\n42"
+    assert sum(isinstance(m, ToolMessage) for m in result["messages"]) == 2  # stored unchanged

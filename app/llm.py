@@ -11,6 +11,7 @@ from pydantic import BaseModel
 
 from app.config import Provider, Settings, get_settings
 from app.errors import explain
+from app.history import tool_rounds_as_text
 from app.race import first_answer
 
 logger = logging.getLogger(__name__)
@@ -28,6 +29,7 @@ DEFAULT_MODELS: dict[Provider, str] = {
 
 DEFAULT_BACKUP_MODELS: dict[Provider, str] = {Provider.GEMINI: "gemini-3.1-flash-lite"}
 MAX_WAIT_WITH_BACKUP = 30  # seconds
+FROM_BACKUP = "from_backup"  # marks replies written by the backup model
 
 
 class LLMConfigError(Exception):
@@ -45,7 +47,7 @@ class StructuredOutputError(Exception):
 def get_llm(settings: Settings | None = None) -> BaseChatModel:
     """Create the chat model selected by LLM_PROVIDER and LLM_MODEL."""
     settings = settings or get_settings()
-    if _backup_model(settings):
+    if _backup_settings(settings):
         # Switching to the backup is quicker than retrying, or waiting for a model that hangs.
         timeout = min(settings.llm_timeout_seconds, MAX_WAIT_WITH_BACKUP)
         settings = settings.model_copy(update={"llm_max_retries": 0, "llm_timeout_seconds": timeout})
@@ -55,18 +57,32 @@ def get_llm(settings: Settings | None = None) -> BaseChatModel:
 def get_backup_llm(settings: Settings | None = None) -> BaseChatModel | None:
     """Create the backup model, or return None if there isn't one."""
     settings = settings or get_settings()
-    model = _backup_model(settings)
-    if model is None:
+    backup = _backup_settings(settings)
+    return _BUILDERS[backup.llm_provider](backup) if backup else None
+
+
+def _backup_settings(settings: Settings) -> Settings | None:
+    """Return the settings that build the backup model, or None if there isn't one."""
+    if settings.llm_backup_model == "none":
         return None
-    return _BUILDERS[settings.llm_provider](settings.model_copy(update={"llm_model": model}))
+    if settings.mixes_providers:
+        provider = settings.llm_backup_provider
+        model = settings.llm_backup_model or DEFAULT_MODELS.get(provider)
+        if model is None and provider is Provider.OPENAI:
+            raise LLMConfigError("LLM_BACKUP_MODEL is not set, but a backup from openai needs it.")
+    else:
+        provider, model = settings.llm_provider, _same_provider_backup(settings)
+        if model is None:
+            return None
+    return settings.model_copy(update={"llm_provider": provider, "llm_model": model})
 
 
-def _backup_model(settings: Settings) -> str | None:
+def _same_provider_backup(settings: Settings) -> str | None:
     if settings.llm_provider is Provider.AZURE_OPENAI:  # its model is fixed by the deployment
         return None
     model = settings.llm_backup_model or DEFAULT_BACKUP_MODELS.get(settings.llm_provider)
     main = settings.llm_model or DEFAULT_MODELS.get(settings.llm_provider)
-    return None if model in (None, "none", main) else model
+    return None if model == main else model
 
 
 def invoke_llm(
@@ -79,16 +95,23 @@ def invoke_llm(
     If the call fails, `backup` is tried. The two don't race as they do for the router,
     because both answers would be streamed to the user at the same time.
     """
+    mixed = get_settings().mixes_providers
     try:
-        reply = llm.invoke(list(messages))
+        # Providers reject each other's tool calls, so those are passed on as text.
+        reply = llm.invoke(tool_rounds_as_text(messages, _is_from_backup) if mixed else list(messages))
     except Exception as exc:  # each provider SDK raises its own exception types
         if backup is None:
             raise _unavailable(exc) from exc
         logger.warning("%s Using the backup model.", explain(exc, get_settings()))
         try:
-            reply = backup.invoke(list(messages))
-        except Exception:
+            reply = backup.invoke(
+                tool_rounds_as_text(messages, lambda m: not _is_from_backup(m)) if mixed else list(messages)
+            )
+        except Exception as backup_exc:
+            logger.warning("The backup model failed too: %s", type(backup_exc).__name__)
             raise _unavailable(exc) from exc
+        metadata = {**reply.response_metadata, FROM_BACKUP: True}
+        reply = reply.model_copy(update={"response_metadata": metadata})
     _log_usage(reply)
     if not reply.text.strip() and not reply.tool_calls:
         raise LLMUnavailableError("The model returned an empty answer. Try rephrasing your message.")
@@ -131,6 +154,10 @@ def invoke_structured(
     return result["parsed"]
 
 
+def _is_from_backup(message: AIMessage) -> bool:
+    return message.response_metadata.get(FROM_BACKUP, False)
+
+
 def _unavailable(exc: Exception) -> LLMUnavailableError:
     logger.debug("LLM call failed", exc_info=True)  # full details with LOG_LEVEL=DEBUG
     return LLMUnavailableError(explain(exc, get_settings()))
@@ -153,7 +180,7 @@ def _model_name(settings: Settings) -> str:
 def _require(value: T | None, name: str, settings: Settings) -> T:
     if value is None:
         raise LLMConfigError(
-            f"{name} is not set, but LLM_PROVIDER={settings.llm_provider} needs it. Add it to .env."
+            f"{name} is not set, but the {settings.llm_provider} provider needs it. Add it to .env."
         )
     return value
 

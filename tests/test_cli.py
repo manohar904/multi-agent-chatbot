@@ -59,3 +59,40 @@ def test_wrong_file_commands_are_explained(monkeypatch, capsys, command: str, me
 def test_file_commands_leave_other_messages_alone() -> None:
     assert not cli.run_file_command("/uploading is slow, why?", "t")
     assert not cli.run_file_command("remove the second line", "t")
+
+
+def test_list_open_and_delete_conversations(monkeypatch, capsys) -> None:
+    ids = iter(["first", "second", "third"])
+    monkeypatch.setattr(cli, "new_thread_id", lambda: next(ids))
+    llm = ScriptedLLM(routes=[to("direct", "One"), to("direct", "Two")])
+    chat(
+        monkeypatch, llm,
+        "/list", "question one", "/new", "question two", "/list",
+        "/delete second", "n", "/open first", "/delete second", "y", "/delete first", "y", "/list",
+    )  # fmt: skip
+    output = capsys.readouterr().out
+    steps = [
+        "No conversations yet.",
+        "* second  question two\n  first  question one",
+        "Not deleted.",
+        "Conversation first. Earlier messages: 1",
+        "Deleted second.\nConversation first",
+        "Deleted first.\nConversation third",  # the open one was deleted
+    ]
+    positions = [output.index(step) for step in steps]
+    assert positions == sorted(positions)
+    assert output.rindex("No conversations yet.") > positions[-1]
+
+
+@pytest.mark.parametrize(
+    ("command", "message"),
+    [
+        ("/open", "Usage: /open <conversation ID>"),
+        ("/delete", "Usage: /delete <conversation ID>"),
+        ("/open nope", "there is no conversation nope"),
+        ("/delete nope", "there is no conversation nope"),
+    ],
+)
+def test_wrong_conversation_commands_are_explained(monkeypatch, capsys, command: str, message: str) -> None:
+    chat(monkeypatch, ScriptedLLM(), command)
+    assert message in capsys.readouterr().out

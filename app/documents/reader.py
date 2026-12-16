@@ -3,13 +3,17 @@
 from dataclasses import dataclass
 from io import BytesIO
 from pathlib import PurePath
+from zipfile import ZipFile
 
+from docx import Document as WordFile
+from docx.table import Table
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 from pypdf import PdfReader
 
-SUPPORTED_TYPES = ("pdf", "txt", "md")
+SUPPORTED_TYPES = ("pdf", "docx", "txt", "md")
 MAX_FILE_MB = 10
 MAX_PAGES = 300
+MAX_UNPACKED_MB = 100  # Word files are zip archives, and a tiny one can unpack to gigabytes
 
 # About 250 tokens each, well inside the embedding model's 512-token limit.
 _splitter = RecursiveCharacterTextSplitter(chunk_size=1000, chunk_overlap=150)
@@ -35,7 +39,11 @@ def read_chunks(name: str, data: bytes) -> list[Chunk]:
     if file_type not in SUPPORTED_TYPES:
         raise DocumentError(f"{name} can't be read. Use one of: {', '.join(SUPPORTED_TYPES)}.")
 
-    pages = _read_pdf(name, data) if file_type == "pdf" else [(None, _decode(name, data))]
+    if file_type == "pdf":
+        pages = _read_pdf(name, data)
+    else:
+        read = _read_word if file_type == "docx" else _decode
+        pages = [(None, read(name, data))]
     chunks = [Chunk(text, page) for page, content in pages for text in _splitter.split_text(content)]
     if not chunks:
         raise DocumentError(f"{name} has no readable text. Scanned documents aren't supported.")
@@ -54,6 +62,26 @@ def _read_pdf(name: str, data: bytes) -> list[tuple[int, str]]:
         raise
     except Exception as exc:  # pypdf raises many types of error for damaged files
         raise DocumentError(f"{name} is damaged or is not a real PDF.") from exc
+
+
+def _read_word(name: str, data: bytes) -> str:
+    """Return the paragraphs and tables in order. Word files don't store page numbers."""
+    try:
+        with ZipFile(BytesIO(data)) as archive:
+            unpacked = sum(part.file_size for part in archive.infolist())
+        if unpacked > MAX_UNPACKED_MB * 1024 * 1024:
+            raise DocumentError(f"{name} is too large when unpacked.")
+        blocks = []
+        for block in WordFile(BytesIO(data)).iter_inner_content():
+            if isinstance(block, Table):
+                blocks += [" | ".join(cell.text.strip() for cell in row.cells) for row in block.rows]
+            else:
+                blocks.append(block.text)
+        return "\n".join(blocks)
+    except DocumentError:
+        raise
+    except Exception as exc:  # damaged files raise many types of error
+        raise DocumentError(f"{name} is damaged, password-protected or not a real Word file.") from exc
 
 
 def _decode(name: str, data: bytes) -> str:

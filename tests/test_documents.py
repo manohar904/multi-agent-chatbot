@@ -3,6 +3,7 @@ from io import BytesIO
 from pathlib import Path
 
 import pytest
+from docx import Document as WordFile
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from pypdf import PdfWriter
 
@@ -48,6 +49,7 @@ def test_pdf_chunks_keep_their_page_numbers() -> None:
         ("a.pdf", b"not a pdf", "damaged"),
         ("a.pdf", blank_pdf(), "no readable text"),
         ("a.pdf", blank_pdf("secret"), "password-protected"),
+        ("a.docx", b"not a word file", "not a real Word file"),
         ("a.txt", b"  \n ", "no readable text"),
         ("a.txt", b"\xff\xfe\x00", "UTF-8"),
         ("a.txt", b"x" * (reader.MAX_FILE_MB * 1024 * 1024 + 1), "larger than"),
@@ -159,3 +161,25 @@ def test_the_retrieval_cases_match_the_sample_files(store: DocumentStore) -> Non
         store.add("t", file.name, file.read_bytes())
     for case in read_cases(CASES_FILE, Case):
         assert rank_of_answer(case, store.passages("t", case.document)), case.question
+
+
+def word_file() -> bytes:
+    document, buffer = WordFile(), BytesIO()
+    document.add_paragraph("Fees are listed below.")
+    table = document.add_table(rows=1, cols=2)
+    table.rows[0].cells[0].text, table.rows[0].cells[1].text = "Setup", "500"
+    document.add_paragraph("Fees are due in June.")
+    document.save(buffer)
+    return buffer.getvalue()
+
+
+def test_word_files_keep_paragraphs_and_tables_in_order() -> None:
+    [chunk] = read_chunks("fees.DOCX", word_file())
+    assert chunk.text == "Fees are listed below.\nSetup | 500\nFees are due in June."
+    assert chunk.page is None
+
+
+def test_a_word_file_that_unpacks_too_large_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(reader, "MAX_UNPACKED_MB", 0)
+    with pytest.raises(DocumentError, match="too large when unpacked"):
+        read_chunks("a.docx", word_file())

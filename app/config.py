@@ -39,7 +39,8 @@ class Settings(BaseSettings):
 
     llm_provider: Provider = Provider.GEMINI
     llm_model: str | None = None  # None = the provider's default in llm.py
-    # Same provider. None = the provider's default in llm.py, "none" = no backup.
+    llm_backup_provider: Provider | None = None  # None = the same provider
+    # None = the backup provider's default in llm.py, "none" = no backup.
     llm_backup_model: str | None = None
     llm_backup_after_seconds: float = Field(default=6, gt=0)
     llm_timeout_seconds: float = Field(default=60, gt=0)
@@ -65,6 +66,11 @@ class Settings(BaseSettings):
     documents_path: Path = PROJECT_ROOT / "data" / "documents.db"
 
     log_level: str = "INFO"
+
+    @property
+    def mixes_providers(self) -> bool:
+        """Whether the backup model comes from a different provider."""
+        return self.llm_backup_provider not in (None, self.llm_provider)
 
 
 @lru_cache

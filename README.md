@@ -4,17 +4,17 @@
 
 A chatbot built with Python and LangGraph. A router agent reads each message and hands it to a coding, research, math, travel, writing or document specialist. Specialists can call tools, and the conversation is remembered between messages.
 
-![Web chat showing the agent, its tool call and the answer](docs/screenshot.png)
+![Web chat: the document agent quotes a contract, then the math agent uses its terms in a calculation](docs/screenshot.png)
 
 ## Features
 
 - **Routing with structured output:** the router returns a Pydantic object, so it can only choose an agent that exists. It answers small talk itself, and common greetings need no model call.
 - **Tool calling:** free web search, a safe calculator and list statistics. Tool errors go back to the model, so it can correct its input.
-- **Questions about your files:** upload PDF, text or Markdown files and ask about them. Answers cite the file and page. Search combines meaning and keywords, and its index stays on your computer.
-- **Conversation memory:** each conversation has a thread ID and is kept in memory or in SQLite. The web chat lists the 20 most recent ones in the sidebar, where you can reopen or delete them. Deleting a conversation also deletes its uploaded documents.
+- **Questions about your files:** upload PDF, Word, text or Markdown files and ask about them. Answers cite the file, and the page for PDFs. Search combines meaning and keywords, and its index stays on your computer.
+- **Conversation memory:** each conversation has a thread ID and is kept in memory or in SQLite. Both interfaces list the 20 most recent ones, so you can reopen or delete them. Deleting a conversation also deletes its uploaded documents.
 - **Five model providers:** Gemini, Ollama, Anthropic, OpenAI and Azure OpenAI, chosen in `.env`.
 - **Two interfaces:** a Streamlit web chat with streaming replies, and a command-line chat.
-- **Backup model:** it takes over when the main model fails, and races it when routing is slow.
+- **Backup model:** it takes over when the main model fails, and races it when routing is slow. It can come from another provider, in case the whole main one is down.
 - **Source links:** if an answer used a web search but cites none of the results, the code adds links.
 - **Clear errors:** temporary failures are retried, and the rest are explained in plain words.
 
@@ -78,6 +78,15 @@ uv run streamlit run ui/streamlit_app.py    # web chat, at http://localhost:8501
 uv run cli.py                               # command line
 ```
 
+On the command line, these manage your conversations. The web chat has them in the sidebar.
+
+| Command | Purpose |
+|---|---|
+| `/new` | Start a new conversation |
+| `/list` | List recent conversations with their IDs |
+| `/open <ID>` | Continue a conversation |
+| `/delete <ID>` | Delete a conversation and its documents, after asking |
+
 Try these in order:
 
 1. `What is 15% of 840?`
@@ -100,6 +109,7 @@ To try it, upload `evals/files/supply_agreement.pdf`, a fictional contract, and 
 
 - Files can be up to 10 MB, and PDFs up to 300 pages.
 - Each conversation sees only its own files.
+- From Word files, only paragraphs and tables are read, not headers, footers or text boxes.
 - The first upload downloads a search model of about 65 MB, which then runs on your computer.
 - The passages used in an answer are sent to your model provider, so don't upload confidential files if you use Gemini's free tier.
 
@@ -113,13 +123,14 @@ Set these in `.env`, then restart the app.
 | `LLM_MODEL` | depends on the provider | Required for `openai`. Not used by `azure_openai`, which uses its deployment name |
 | `MEMORY_BACKEND` | `memory` | `sqlite` keeps conversations and uploaded documents after a restart |
 | `SEARCH_BACKEND` | `duckduckgo,yahoo` | Search engines to use |
-| `LLM_BACKUP_MODEL` | `gemini-3.1-flash-lite` for Gemini, none for others | Another model from the same provider. `none` turns it off. Not available for `azure_openai` |
+| `LLM_BACKUP_PROVIDER` | the same provider | Take the backup from another provider. Its API key must be set too |
+| `LLM_BACKUP_MODEL` | `gemini-3.1-flash-lite` for Gemini, none for others. With another provider, that provider's default model | The backup model. `none` turns it off. Required if `LLM_BACKUP_PROVIDER` is `openai`. `azure_openai` uses its deployment name, and can't back itself up |
 | `LLM_BACKUP_AFTER_SECONDS` | `6` | How long the router waits before also asking the backup |
 | `LLM_TIMEOUT_SECONDS` | `60` | Time limit for each attempt. At most 30 for the main model if there is a backup |
 | `LLM_MAX_RETRIES` | `2` | Retries after a temporary failure. With a backup, only the backup retries. Not used by Ollama |
 | `LOG_LEVEL` | `INFO` | `DEBUG` shows full error details |
 
-`.env.example` lists the keys each provider needs. With SQLite, the sidebar also lists conversations from before a restart and from the command line. Continue a command-line conversation using `uv run cli.py --thread <id>`.
+`.env.example` lists the keys each provider needs. With SQLite, both interfaces share the same conversations and keep them after a restart. To start the command line in one of them, use `uv run cli.py --thread <id>`.
 
 ## Add an agent
 
@@ -188,6 +199,7 @@ In a test of 24 messages on Gemini's free tier, the median full reply took 4.2 s
 - **The calculator never uses `eval()`.** It parses the expression and allows only listed arithmetic operations, with size limits so an input like `9**9**9` can't freeze the app.
 - **Models see a shorter history than the one stored.** They get the last 10 answered turns as plain text. This limits cost, and no agent receives another agent's tool calls.
 - **Retries are left to the provider libraries.** They already retry with backoff, and a second loop would multiply the attempts.
+- **Providers see each other's tool calls as text.** Gemini, for example, rejects tool calls that it didn't write. If the backup comes from another provider and takes over mid-answer, the results so far are passed on as plain text.
 - **Only the router races two models.** Racing the specialists would stream two answers at once, so their backup starts only after a failure.
 
 ## Limitations
@@ -198,4 +210,4 @@ In a test of 24 messages on Gemini's free tier, the median full reply took 4.2 s
 - Scanned PDFs aren't supported, because there is no text recognition. The document search model is made for English.
 - A very long document can't be read whole in one reply, because each agent has a limit of 3 rounds of tool calls.
 - Answers can be wrong. Links added by the code are pages the search found, not proof of each statement.
-- The backup comes from the same provider, so it doesn't help if the whole provider is down.
+- By default, the backup comes from the same provider, so it doesn't help if the whole provider is down. Set `LLM_BACKUP_PROVIDER` to avoid this.

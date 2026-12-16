@@ -8,9 +8,10 @@ from pathlib import Path
 
 from langchain_core.messages import AIMessage, AnyMessage, HumanMessage
 from langgraph.errors import GraphRecursionError
+from langgraph.graph.state import CompiledStateGraph
 from pydantic import ValidationError
 
-from app.chat import thread_config
+from app.chat import delete_conversation, list_conversations, thread_config
 from app.config import get_settings
 from app.documents.reader import DocumentError
 from app.documents.store import get_document_store
@@ -27,6 +28,9 @@ NEW_COMMAND = "/new"
 UPLOAD_COMMAND = "/upload"
 FILES_COMMAND = "/files"
 REMOVE_COMMAND = "/remove"
+LIST_COMMAND = "/list"
+OPEN_COMMAND = "/open"
+DELETE_COMMAND = "/delete"
 
 
 def new_thread_id() -> str:
@@ -80,6 +84,49 @@ def run_file_command(text: str, thread_id: str) -> bool:
     return True
 
 
+def run_conversation_command(graph: CompiledStateGraph, text: str, thread_id: str) -> str | None:
+    """Run a conversation command and return the conversation to continue.
+
+    Return None if the text isn't one of these commands.
+    """
+    command, _, chosen = text.partition(" ")
+    command, chosen = command.lower(), chosen.strip()
+    if command == NEW_COMMAND and not chosen:
+        thread_id = new_thread_id()
+        print(f"Conversation {thread_id}\n")
+    elif command == LIST_COMMAND and not chosen:
+        conversations = list_conversations(graph)
+        for conversation in conversations:
+            mark = "*" if conversation.thread_id == thread_id else " "
+            print(f"{mark} {conversation.thread_id}  {conversation.title}")
+        print("" if conversations else "No conversations yet.\n")
+    elif command in (OPEN_COMMAND, DELETE_COMMAND):
+        if not chosen:
+            print(f"Usage: {command} <conversation ID>\n")
+        elif not count_turns(graph, chosen):
+            print(f"Error: there is no conversation {chosen}. Type {LIST_COMMAND} to see them.\n")
+        elif command == OPEN_COMMAND:
+            thread_id = chosen
+            print(f"Conversation {thread_id}. Earlier messages: {count_turns(graph, thread_id)}\n")
+        elif input(f"Delete {chosen} and its documents? This can't be undone. (y/n) ").strip().lower() == "y":
+            delete_conversation(graph, chosen)
+            print(f"Deleted {chosen}.")
+            if chosen == thread_id:
+                thread_id = new_thread_id()
+            print(f"Conversation {thread_id}\n")
+        else:
+            print("Not deleted.\n")
+    else:
+        return None
+    return thread_id
+
+
+def count_turns(graph: CompiledStateGraph, thread_id: str) -> int:
+    """Return how many messages the user has sent in a conversation."""
+    state = graph.get_state(thread_config(thread_id)).values
+    return len(split_turns(state.get("messages", [])))
+
+
 def print_tool_calls(messages: list[AnyMessage]) -> None:
     """Show which tools the agent used, and with what input."""
     for message in messages:
@@ -104,12 +151,10 @@ def main() -> int:
         print(f"Configuration error: {exc}", file=sys.stderr)
         return 1
 
-    saved = graph.get_state(thread_config(thread_id)).values.get("messages", [])
-    print(f"Chatting with {settings.llm_provider}.", end=" ")
-    print(f"Type '{NEW_COMMAND}' for a new conversation,", end=" ")
-    print("'exit' to quit.")
+    print(f"Chatting with {settings.llm_provider}. Type 'exit' to quit.")
+    print(f"Conversations: {NEW_COMMAND}, {LIST_COMMAND}, {OPEN_COMMAND} <ID>, {DELETE_COMMAND} <ID>")
     print(f"Documents: {UPLOAD_COMMAND} <file>, {FILES_COMMAND}, {REMOVE_COMMAND} <file>")
-    print(f"Conversation {thread_id}. Earlier messages: {len(split_turns(saved))}\n")
+    print(f"Conversation {thread_id}. Earlier messages: {count_turns(graph, thread_id)}\n")
     while True:
         try:
             text = input("You: ").strip()
@@ -121,9 +166,13 @@ def main() -> int:
         if text.lower() in EXIT_COMMANDS:
             return 0
 
-        if text.lower() == NEW_COMMAND:
-            thread_id = new_thread_id()
-            print(f"Conversation {thread_id}\n")
+        try:
+            next_thread_id = run_conversation_command(graph, text, thread_id)
+        except (EOFError, KeyboardInterrupt):  # while confirming a deletion
+            print()
+            return 0
+        if next_thread_id:
+            thread_id = next_thread_id
             continue
 
         if run_file_command(text, thread_id):
