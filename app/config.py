@@ -58,7 +58,7 @@ class Settings(BaseSettings):
 
     ollama_base_url: str = "http://localhost:11434"
 
-    tavily_api_key: SecretStr | None = None  # None = only the free search engines
+    tavily_api_key: SecretStr | None = None  # used when the free engines return nothing
     # Comma-separated ddgs engines.
     search_backend: str = "duckduckgo,yahoo"
 

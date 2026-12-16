@@ -74,8 +74,8 @@ def fake_tavily(monkeypatch: pytest.MonkeyPatch, outcome: httpx.Response | Excep
     return requests
 
 
-def test_tavily_is_used_first_when_there_is_a_key(monkeypatch) -> None:
-    fake_engines(monkeypatch, AssertionError("should not be called"))
+def test_tavily_is_used_when_engines_are_blocked(monkeypatch) -> None:
+    fake_engines(monkeypatch, DDGSException("blocked"))
     found = {"title": "Python", "url": "https://python.org", "content": "x" * 5000, "score": 0.9}
     requests = fake_tavily(monkeypatch, httpx.Response(200, json={"results": [found]}))
     result = module.web_search.invoke(
@@ -100,17 +100,26 @@ def test_tavily_is_used_first_when_there_is_a_key(monkeypatch) -> None:
         (httpx.ConnectTimeout("slow"), "ConnectTimeout"),
     ],
 )
-def test_free_engines_take_over_when_tavily_fails(monkeypatch, caplog, outcome, reason: str) -> None:
+def test_wikipedia_takes_over_when_tavily_fails_too(monkeypatch, caplog, outcome, reason: str) -> None:
+    fake_engines(monkeypatch, DDGSException("blocked"))
     fake_tavily(monkeypatch, outcome)
-    fake_engines(monkeypatch, [{"title": "Free", "href": "https://free", "body": "b"}])
-    assert "https://free" in search()
+    fake_wikipedia(monkeypatch, [{"title": "W", "fullurl": "https://w", "extract": "a", "index": 1}])
+    assert "https://w" in search()
     assert reason in caplog.text
     assert "tvly-secret" not in caplog.text
+
+
+def test_tavily_is_not_called_when_the_engines_work(monkeypatch) -> None:
+    requests = fake_tavily(monkeypatch, AssertionError("should not be called"))
+    fake_engines(monkeypatch, [{"title": "Free", "href": "https://free", "body": "b"}])
+    assert "https://free" in search()
+    assert requests == []
 
 
 def test_tavily_is_not_called_without_a_key(monkeypatch) -> None:
     requests = fake_tavily(monkeypatch, AssertionError("should not be called"))
     monkeypatch.delenv("TAVILY_API_KEY")
-    fake_engines(monkeypatch, [{"title": "Free", "href": "https://free", "body": "b"}])
-    assert "https://free" in search()
+    fake_engines(monkeypatch, DDGSException("blocked"))
+    fake_wikipedia(monkeypatch, [{"title": "W", "fullurl": "https://w", "extract": "a", "index": 1}])
+    assert "https://w" in search()
     assert requests == []

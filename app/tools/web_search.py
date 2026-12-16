@@ -1,7 +1,8 @@
 """Web search. Each source is tried only if the one before it returned nothing.
 
-1. Tavily, a search API, if TAVILY_API_KEY is set.
-2. Free search engines, through the ddgs library. They often block automated requests.
+1. Free search engines, through the ddgs library. They often block automated requests, but
+   when they work, they tend to find better sources than Tavily.
+2. Tavily, a search API, if TAVILY_API_KEY is set.
 3. Wikipedia's official API.
 """
 
@@ -37,16 +38,27 @@ def web_search(query: str) -> tuple[str, list[str]]:
 
     Use a short, specific query, and include the year when the question is about recent events.
     """
-    results = _search_tavily(query) or _search_engines(query)
+    results = _search_engines(query) or _search_tavily(query)
     if results:
         return _format("Web results", results), _urls(results)
 
-    logger.warning("search engines returned nothing usable; trying Wikipedia")
+    logger.warning("web search returned nothing usable; trying Wikipedia")
     results = _search_wikipedia(query)
     if results:
         heading = "Web search was unavailable. Wikipedia results, possibly not current"
         return _format(heading, results), _urls(results)
     raise ValueError("no results from web search or Wikipedia; try a shorter query")
+
+
+def _search_engines(query: str) -> list[dict[str, str]]:
+    try:
+        results = DDGS(timeout=TIMEOUT_SECONDS).text(
+            query, max_results=MAX_RESULTS, backend=get_settings().search_backend
+        )
+    except DDGSException as exc:  # also raised when an engine blocks the request
+        logger.debug("ddgs: %s", exc)
+        return []
+    return [r for r in results if r["href"].startswith("http")]  # drop redirect links
 
 
 def _search_tavily(query: str) -> list[dict[str, str]]:
@@ -65,25 +77,14 @@ def _search_tavily(query: str) -> list[dict[str, str]]:
     except httpx.HTTPStatusError as exc:
         status = exc.response.status_code
         reason = _TAVILY_ERRORS.get(status, f"it returned error {status}")
-        logger.warning("Tavily search failed: %s. Using the free search engines.", reason)
+        logger.warning("Tavily search failed: %s.", reason)
         return []
     except (httpx.HTTPError, ValueError, KeyError) as exc:
-        logger.warning("Tavily search failed: %s. Using the free search engines.", type(exc).__name__)
+        logger.warning("Tavily search failed: %s.", type(exc).__name__)
         return []
     return [
         {"title": r["title"], "href": r["url"], "body": r["content"][:MAX_SNIPPET_CHARS]} for r in results
     ]
-
-
-def _search_engines(query: str) -> list[dict[str, str]]:
-    try:
-        results = DDGS(timeout=TIMEOUT_SECONDS).text(
-            query, max_results=MAX_RESULTS, backend=get_settings().search_backend
-        )
-    except DDGSException as exc:  # also raised when an engine blocks the request
-        logger.debug("ddgs: %s", exc)
-        return []
-    return [r for r in results if r["href"].startswith("http")]  # drop redirect links
 
 
 def _search_wikipedia(query: str) -> list[dict[str, str]]:
