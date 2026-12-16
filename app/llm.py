@@ -11,6 +11,7 @@ from pydantic import BaseModel
 
 from app.config import Provider, Settings, get_settings
 from app.errors import explain
+from app.race import first_answer
 
 logger = logging.getLogger(__name__)
 
@@ -23,6 +24,10 @@ DEFAULT_MODELS: dict[Provider, str] = {
     Provider.OLLAMA: "llama3.2",
     Provider.ANTHROPIC: "claude-opus-5-5",
 }
+
+
+DEFAULT_BACKUP_MODELS: dict[Provider, str] = {Provider.GEMINI: "gemini-3.1-flash-lite"}
+MAX_WAIT_WITH_BACKUP = 30  # seconds
 
 
 class LLMConfigError(Exception):
@@ -40,17 +45,50 @@ class StructuredOutputError(Exception):
 def get_llm(settings: Settings | None = None) -> BaseChatModel:
     """Create the chat model selected by LLM_PROVIDER and LLM_MODEL."""
     settings = settings or get_settings()
+    if _backup_model(settings):
+        # Switching to the backup is quicker than retrying, or waiting for a model that hangs.
+        timeout = min(settings.llm_timeout_seconds, MAX_WAIT_WITH_BACKUP)
+        settings = settings.model_copy(update={"llm_max_retries": 0, "llm_timeout_seconds": timeout})
     return _BUILDERS[settings.llm_provider](settings)
 
 
+def get_backup_llm(settings: Settings | None = None) -> BaseChatModel | None:
+    """Create the backup model, or return None if there isn't one."""
+    settings = settings or get_settings()
+    model = _backup_model(settings)
+    if model is None:
+        return None
+    return _BUILDERS[settings.llm_provider](settings.model_copy(update={"llm_model": model}))
+
+
+def _backup_model(settings: Settings) -> str | None:
+    if settings.llm_provider is Provider.AZURE_OPENAI:  # its model is fixed by the deployment
+        return None
+    model = settings.llm_backup_model or DEFAULT_BACKUP_MODELS.get(settings.llm_provider)
+    main = settings.llm_model or DEFAULT_MODELS.get(settings.llm_provider)
+    return None if model in (None, "none", main) else model
+
+
 def invoke_llm(
-    llm: Runnable[LanguageModelInput, AIMessage], messages: Sequence[BaseMessage]
+    llm: Runnable[LanguageModelInput, AIMessage],
+    messages: Sequence[BaseMessage],
+    backup: Runnable[LanguageModelInput, AIMessage] | None = None,
 ) -> AIMessage:
-    """Call the model, log token usage, and turn failures into one error type."""
+    """Call the model, log token usage, and turn failures into one error type.
+
+    If the call fails, `backup` is tried. The two don't race as they do for the router,
+    because both answers would be streamed to the user at the same time.
+    """
     try:
         reply = llm.invoke(list(messages))
     except Exception as exc:  # each provider SDK raises its own exception types
-        raise _unavailable(exc) from exc
+        if backup is None:
+            raise _unavailable(exc) from exc
+        logger.warning("%s Using the backup model.", explain(exc, get_settings()))
+        try:
+            reply = backup.invoke(list(messages))
+        except Exception:
+            raise _unavailable(exc) from exc
     _log_usage(reply)
     if not reply.text.strip() and not reply.tool_calls:
         raise LLMUnavailableError("The model returned an empty answer. Try rephrasing your message.")
@@ -58,16 +96,33 @@ def invoke_llm(
 
 
 def invoke_structured(
-    llm: BaseChatModel, schema: type[SchemaT], messages: Sequence[BaseMessage]
+    llm: BaseChatModel,
+    schema: type[SchemaT],
+    messages: Sequence[BaseMessage],
+    backup: BaseChatModel | None = None,
 ) -> SchemaT:
     """Like invoke_llm, but return the answer as an instance of `schema`.
+
+    `backup` also starts if the main model is slow, and the first answer is used.
 
     Uses each provider's native JSON-schema mode. The alternative, forcing a tool
     call, is rejected by some current models (Claude Opus 5.5, for example).
     """
+
+    def ask(model: BaseChatModel) -> dict:
+        structured = model.with_structured_output(schema, method="json_schema", include_raw=True)
+        return structured.invoke(list(messages))
+
+    def ask_backup() -> dict:
+        logger.info("the main model is slow or failed; asking the backup model too")
+        return ask(backup)
+
     try:
-        structured = llm.with_structured_output(schema, method="json_schema", include_raw=True)
-        result = structured.invoke(list(messages))
+        if backup is None:
+            result = ask(llm)
+        else:
+            wait = get_settings().llm_backup_after_seconds
+            result = first_answer(lambda: ask(llm), ask_backup, wait)
     except Exception as exc:
         raise _unavailable(exc) from exc
     _log_usage(result["raw"])

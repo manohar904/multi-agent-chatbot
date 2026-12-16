@@ -25,14 +25,21 @@ class Agent:
     system_prompt: str
     tools: tuple[BaseTool, ...] = ()
 
-    def respond(self, llm: BaseChatModel, messages: Sequence[AnyMessage]) -> AIMessage:
+    def respond(
+        self,
+        llm: BaseChatModel,
+        messages: Sequence[AnyMessage],
+        backup: BaseChatModel | None = None,
+    ) -> AIMessage:
         """Answer the conversation, or ask for tool calls that the graph then runs."""
-        model = llm.bind_tools(self.tools) if self.tools else llm
+        if self.tools:
+            llm = llm.bind_tools(self.tools)
+            backup = backup and backup.bind_tools(self.tools)
         # Models don't know today's date, which matters for "latest" questions.
         prompt = f"{self.system_prompt}\n\nToday's date is {date.today():%d %B %Y}."
         if _tool_rounds(messages) >= MAX_TOOL_ROUNDS:
             prompt += f"\n\n{OUT_OF_TOOLS}"
-        return invoke_llm(model, [SystemMessage(prompt), *messages])
+        return invoke_llm(llm, [SystemMessage(prompt), *messages], backup)
 
 
 def _tool_rounds(messages: Sequence[AnyMessage]) -> int:

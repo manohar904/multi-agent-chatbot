@@ -14,6 +14,7 @@ APP = str(Path(__file__).resolve().parents[1] / "ui" / "streamlit_app.py")
 def start(monkeypatch: pytest.MonkeyPatch, llm: ScriptedLLM) -> AppTest:
     st.cache_resource.clear()
     monkeypatch.setattr(app.llm, "get_llm", lambda settings: llm)
+    monkeypatch.setattr(app.llm, "get_backup_llm", lambda settings: None)
     return AppTest.from_file(APP, default_timeout=30).run()
 
 
@@ -34,6 +35,6 @@ def test_shows_the_agent_the_tool_and_the_answer(monkeypatch) -> None:
 
 def test_shows_a_clear_error(monkeypatch) -> None:
     page = start(monkeypatch, ScriptedLLM(routes=[TimeoutError()]))
-    page.chat_input[0].set_value("hi").run()
+    page.chat_input[0].set_value("how are you?").run()
     assert not page.exception
     assert "longer than 60 seconds" in page.error[0].value

@@ -1,9 +1,19 @@
 from langchain_core.messages import AIMessage
 from langgraph.checkpoint.memory import MemorySaver
 
-from app.chat import Routed, Token, ToolFinished, ToolStarted, ToolUse, load_turns, stream_reply
+from app.chat import (
+    AnswerReplaced,
+    Routed,
+    Token,
+    ToolFinished,
+    ToolStarted,
+    ToolUse,
+    load_turns,
+    stream_reply,
+)
 from app.graph import build_graph
 from app.llm import LLMUnavailableError
+from app.tools import web_search
 from tests.conftest import ScriptedLLM, to, tool_call
 
 USE = ToolUse("calculate", {"expression": "6*7"}, "42", is_error=False)
@@ -25,7 +35,31 @@ def test_streams_events_in_order_and_reloads_the_turn() -> None:
 
 def test_small_talk_is_sent_once() -> None:
     graph = build_graph(ScriptedLLM(routes=[to("direct", "Hi!")]))
-    assert list(stream_reply(graph, "hello", "t")) == [Routed("direct", "test"), Token("Hi!")]
+    assert list(stream_reply(graph, "how are you?", "t")) == [Routed("direct", "test"), Token("Hi!")]
+
+
+def test_text_added_after_streaming_is_shown(monkeypatch) -> None:
+    found = [{"title": "T", "href": "https://x", "body": ""}]
+    monkeypatch.setattr(web_search, "_search_engines", lambda query: found)
+    replies = [tool_call("web_search", query="q"), AIMessage("Yes")]
+    llm = ScriptedLLM(routes=[to("research")], replies=replies)
+    graph = build_graph(llm, MemorySaver())
+    events = list(stream_reply(graph, "q", "t"))
+    shown = "".join(event.text for event in events if isinstance(event, Token))
+    assert "https://x" in shown
+    assert shown == load_turns(graph, "t")[0].answer
+
+
+def test_a_backup_answer_replaces_a_half_streamed_one() -> None:
+    class BreaksMidway(ScriptedLLM):
+        def _stream(self, messages, stop=None, run_manager=None, **kwargs):
+            yield from super()._stream(messages, stop, run_manager, **kwargs)
+            raise RuntimeError("connection lost")
+
+    main = BreaksMidway(routes=[to("coding")], replies=[AIMessage("Half an")])
+    graph = build_graph(main, MemorySaver(), ScriptedLLM(replies=[AIMessage("Full answer")]))
+    events = list(stream_reply(graph, "q", "t"))
+    assert events[-1] == AnswerReplaced("Full answer ")
 
 
 def test_a_failed_turn_has_no_answer() -> None:

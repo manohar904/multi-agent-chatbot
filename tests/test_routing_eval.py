@@ -1,6 +1,7 @@
 from app.agents.router import Route
 from app.llm import LLMUnavailableError
-from evals.routing import MAX_ATTEMPTS, Case, Result, accuracy, build_report, load_cases, run_case
+from evals.common import MAX_ATTEMPTS
+from evals.routing import Case, Result, accuracy, build_report, load_cases, run_case
 from tests.conftest import ScriptedLLM, to
 
 

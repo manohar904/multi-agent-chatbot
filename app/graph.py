@@ -17,8 +17,10 @@ from langgraph.prebuilt import ToolNode, tools_condition
 
 from app.agents.base import Agent
 from app.agents.registry import AGENTS
-from app.agents.router import DIRECT, route
-from app.history import model_view
+from app.agents.router import DIRECT, RouteDecision, route
+from app.agents.small_talk import quick_reply
+from app.history import current_turn, model_view
+from app.sources import with_sources
 from app.state import ChatState
 
 logger = logging.getLogger(__name__)
@@ -31,7 +33,9 @@ MAX_STEPS = 12
 
 
 def build_graph(
-    llm: BaseChatModel, checkpointer: BaseCheckpointSaver | None = None
+    llm: BaseChatModel,
+    checkpointer: BaseCheckpointSaver | None = None,
+    backup: BaseChatModel | None = None,
 ) -> CompiledStateGraph:
     """Compile the graph. The model is passed in, so tests can supply a fake one.
 
@@ -39,11 +43,11 @@ def build_graph(
     invoke(), and the next call with that thread_id continues the conversation.
     """
     builder = StateGraph(ChatState)
-    builder.add_node("router", _router_node(llm))
+    builder.add_node("router", _router_node(llm, backup))
     builder.add_edge(START, "router")
 
     for agent in AGENTS.values():
-        builder.add_node(agent.name, _agent_node(agent, llm))
+        builder.add_node(agent.name, _agent_node(agent, llm, backup))
         if agent.tools:
             _add_tool_loop(builder, agent)
         else:
@@ -70,9 +74,12 @@ def _describe_tool_error(exc: Exception) -> str:
     return f"Tool error: {exc}"
 
 
-def _router_node(llm: BaseChatModel) -> Node:
+def _router_node(llm: BaseChatModel, backup: BaseChatModel | None) -> Node:
     def node(state: ChatState) -> dict:
-        decision = route(llm, model_view(state["messages"]))
+        if reply := quick_reply(state["messages"][-1].text):
+            decision = RouteDecision(reason="A common greeting.", agent=DIRECT, reply=reply)
+        else:
+            decision = route(llm, model_view(state["messages"]), backup)
         update = {"agent": decision.agent.value, "route_reason": decision.reason}
         if decision.agent == DIRECT:
             update["messages"] = [_label(AIMessage(decision.reply), update)]
@@ -81,9 +88,10 @@ def _router_node(llm: BaseChatModel) -> Node:
     return node
 
 
-def _agent_node(agent: Agent, llm: BaseChatModel) -> Node:
+def _agent_node(agent: Agent, llm: BaseChatModel, backup: BaseChatModel | None) -> Node:
     def node(state: ChatState) -> dict:
-        reply = agent.respond(llm, model_view(state["messages"]))
+        reply = agent.respond(llm, model_view(state["messages"]), backup)
+        reply = with_sources(reply, current_turn(state["messages"]))
         return {"messages": [_label(reply, state)]}
 
     return node

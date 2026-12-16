@@ -13,7 +13,7 @@ from app.chat import thread_config
 from app.config import get_settings
 from app.graph import build_graph
 from app.history import current_turn, split_turns
-from app.llm import LLMConfigError, LLMUnavailableError, get_llm
+from app.llm import LLMConfigError, LLMUnavailableError, get_backup_llm, get_llm
 from app.logs import configure_logging
 from app.memory import get_checkpointer
 
@@ -47,7 +47,7 @@ def main() -> int:
     try:
         settings = get_settings()
         configure_logging(settings.log_level)
-        graph = build_graph(get_llm(settings), get_checkpointer(settings))
+        graph = build_graph(get_llm(settings), get_checkpointer(settings), get_backup_llm(settings))
     except (ValidationError, LLMConfigError, ValueError) as exc:
         print(f"Configuration error: {exc}", file=sys.stderr)
         return 1

@@ -22,9 +22,24 @@ def test_the_chosen_agent_answers() -> None:
 
 
 def test_small_talk_skips_the_specialists() -> None:
-    llm = ScriptedLLM(routes=[to("direct", "Hi!")])
-    assert ask(build_graph(llm), "hello")["messages"][-1].text == "Hi!"
+    llm = ScriptedLLM(routes=[to("direct", "Fine!")])
+    assert ask(build_graph(llm), "how are you?")["messages"][-1].text == "Fine!"
     assert llm._agent_inputs == []
+
+
+def test_greetings_need_no_model_at_all() -> None:
+    llm = ScriptedLLM()
+    result = ask(build_graph(llm), "Thanks a lot!")
+    assert (result["agent"], result["messages"][-1].text) == ("direct", "You're welcome!")
+    assert llm._router_inputs == []
+
+
+def test_the_backup_model_takes_over_everywhere() -> None:
+    main = ScriptedLLM(routes=[RuntimeError("down")], replies=[RuntimeError("down")] * 2)
+    backup = ScriptedLLM(
+        routes=[to("math")], replies=[tool_call("calculate", expression="6*7"), AIMessage("It is 42")]
+    )
+    assert ask(build_graph(main, backup=backup), "6 times 7")["messages"][-1].text == "It is 42"
 
 
 def test_tool_results_go_back_to_the_agent() -> None:

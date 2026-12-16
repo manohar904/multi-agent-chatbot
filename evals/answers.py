@@ -1,0 +1,152 @@
+"""Checks whole answers from the real chatbot: the facts, the agent, the tool and the sources.
+
+Run with: uv run python -m evals.answers
+"""
+
+import argparse
+import logging
+import re
+import statistics
+import sys
+import time
+import uuid
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+from datetime import date
+from pathlib import Path
+
+from langchain_core.messages import AnyMessage, HumanMessage, ToolMessage
+from langgraph.checkpoint.memory import MemorySaver
+from langgraph.graph.state import CompiledStateGraph
+from pydantic import BaseModel, ValidationError
+
+from app.agents.router import Route
+from app.chat import thread_config
+from app.config import get_settings
+from app.graph import build_graph
+from app.history import current_turn
+from app.llm import LLMConfigError, LLMUnavailableError, get_backup_llm, get_llm
+from app.sources import searched_urls
+from evals.common import read_cases, with_retries
+
+HERE = Path(__file__).parent
+CASES_FILE = HERE / "answer_cases.jsonl"
+REPORT_FILE = HERE / "answer_results.md"
+
+
+class Case(BaseModel):
+    """A question with the checks its answer must pass."""
+
+    question: str
+    agent: Route
+    must_match: list[str]  # regular expressions, all required
+    tool: str | None = None
+    before: list[str] = []  # earlier messages to send first
+
+
+@dataclass(frozen=True)
+class Result:
+    """The outcome of one case. `problems` is empty if every check passed."""
+
+    case: Case
+    problems: list[str]
+    answer: str
+    seconds: float | None  # None if the provider never answered
+
+
+def check(case: Case, agent: str, turn: Sequence[AnyMessage]) -> list[str]:
+    """Return what is wrong with an answer."""
+    answer = turn[-1].text
+    plain = re.sub(r"(?<=\d),(?=\d)", "", answer)  # 12,597 -> 12597
+    problems = [f"missing: {p}" for p in case.must_match if not re.search(p, plain, re.IGNORECASE)]
+    if agent != case.agent:
+        problems.append(f"wrong agent: {agent}")
+    used = {m.name for m in turn if isinstance(m, ToolMessage) and m.status != "error"}
+    if case.tool and case.tool not in used:
+        problems.append(f"{case.tool} was not used successfully")
+    urls = searched_urls(turn)
+    if urls and not any(url in answer for url in urls):
+        problems.append("no source link")
+    return problems
+
+
+def run_case(
+    graph: CompiledStateGraph, case: Case, sleep: Callable[[float], None] = time.sleep
+) -> Result:
+    """Ask the question in a new conversation and check the answer."""
+    config = thread_config(uuid.uuid4().hex)
+    started = 0.0
+
+    def ask(text: str) -> dict:
+        nonlocal started
+        started = time.perf_counter()  # time only the attempt that succeeds
+        return graph.invoke({"messages": [HumanMessage(text)]}, config)
+
+    try:
+        for text in case.before:
+            with_retries(lambda text=text: ask(text), sleep)
+        state = with_retries(lambda: ask(case.question), sleep)
+    except LLMUnavailableError as exc:
+        return Result(case, [f"no answer: {exc}"], "", None)
+    seconds = time.perf_counter() - started
+    turn = current_turn(state["messages"])
+    return Result(case, check(case, state["agent"], turn), turn[-1].text, seconds)
+
+
+def build_report(results: Sequence[Result], model: str) -> str:
+    """Return the results as Markdown."""
+    passed = sum(not r.problems for r in results)
+    times = [r.seconds for r in results if r.seconds is not None]
+    typical = f"{statistics.median(times):.1f} s" if times else "unknown"
+    lines = [
+        "# Answer evaluation",
+        "",
+        f"**{passed} of {len(results)}** answers passed every check.",
+        "",
+        f"Model: `{model}`. Date: {date.today().isoformat()}. Median reply time: {typical}.",
+        "",
+        "| Question | Agent | Seconds | Result |",
+        "|---|---|---|---|",
+    ]
+    for r in results:
+        seconds = f"{r.seconds:.1f}" if r.seconds is not None else "-"
+        outcome = "; ".join(r.problems).replace("|", "\\|") or "Passed"
+        lines.append(f"| {r.case.question} | {r.case.agent} | {seconds} | {outcome} |")
+    return "\n".join(lines) + "\n"
+
+
+def main() -> int:
+    """Run every case, write the report, and return a process exit code."""
+    parser = argparse.ArgumentParser(description="Evaluate the chatbot's answers with the real model.")
+    parser.add_argument("--delay", type=float, default=8, help="seconds between questions (default: 8)")
+    args = parser.parse_args()
+
+    sys.stdout.reconfigure(encoding="utf-8")
+    logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(name)s: %(message)s")
+    try:
+        settings = get_settings()
+        llm = get_llm(settings)
+        graph = build_graph(llm, MemorySaver(), get_backup_llm(settings))
+    except (ValidationError, LLMConfigError) as exc:
+        print(f"Configuration error: {exc}", file=sys.stderr)
+        return 1
+
+    results: list[Result] = []
+    cases = read_cases(CASES_FILE, Case)
+    for number, case in enumerate(cases, start=1):
+        result = run_case(graph, case)
+        results.append(result)
+        print(f"[{number}/{len(cases)}] {'FAIL' if result.problems else 'PASS'} {case.question}", flush=True)
+        if result.problems:
+            print(f"    {result.problems}\n    answer: {result.answer[:400]!r}", flush=True)
+        time.sleep(args.delay)
+
+    model = getattr(llm, "model", None) or getattr(llm, "model_name", None) or "unknown"
+    report = build_report(results, f"{settings.llm_provider}: {model}")
+    REPORT_FILE.write_text(report, encoding="utf-8", newline="\n")
+    print(f"\n{report}\nSaved to {REPORT_FILE.relative_to(HERE.parent)}")
+    return 1 if any(r.problems for r in results) else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

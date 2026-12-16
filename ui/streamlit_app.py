@@ -13,10 +13,19 @@ from pydantic import ValidationError
 # Streamlit only puts ui/ on the import path, so add the project folder.
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from app.chat import Routed, Token, ToolFinished, ToolStarted, ToolUse, load_turns, stream_reply  # noqa: E402
+from app.chat import (  # noqa: E402
+    AnswerReplaced,
+    Routed,
+    Token,
+    ToolFinished,
+    ToolStarted,
+    ToolUse,
+    load_turns,
+    stream_reply,
+)
 from app.config import get_settings  # noqa: E402
 from app.graph import build_graph  # noqa: E402
-from app.llm import LLMConfigError, LLMUnavailableError, get_llm  # noqa: E402
+from app.llm import LLMConfigError, LLMUnavailableError, get_backup_llm, get_llm  # noqa: E402
 from app.logs import configure_logging  # noqa: E402
 from app.memory import get_checkpointer  # noqa: E402
 
@@ -28,7 +37,7 @@ def get_graph() -> CompiledStateGraph:
     """Build the graph once. Streamlit reruns this whole file on every interaction."""
     settings = get_settings()
     configure_logging(settings.log_level)
-    return build_graph(get_llm(settings), get_checkpointer(settings))
+    return build_graph(get_llm(settings), get_checkpointer(settings), get_backup_llm(settings))
 
 
 def to_markdown(text: str) -> str:
@@ -66,12 +75,12 @@ def show_history(graph: CompiledStateGraph, thread_id: str) -> None:
             st.markdown(to_markdown(turn.answer))
 
 
-def show_live_reply(graph: CompiledStateGraph, text: str, thread_id: str) -> None:
+def show_live_reply(graph: CompiledStateGraph, question: str, thread_id: str) -> None:
     """Draw the reply while it is being produced."""
     header, tools, answer = st.empty(), st.container(), st.empty()
     header.caption("Choosing an agent...")
     reply = ""
-    for event in stream_reply(graph, text, thread_id):
+    for event in stream_reply(graph, question, thread_id):
         match event:
             case Routed(agent, reason):
                 show_agent(header, agent, reason)
@@ -84,6 +93,9 @@ def show_live_reply(graph: CompiledStateGraph, text: str, thread_id: str) -> Non
                 answer.caption("Writing the answer...")
             case Token(piece):
                 reply += piece
+                answer.markdown(to_markdown(reply))
+            case AnswerReplaced(text):
+                reply = text
                 answer.markdown(to_markdown(reply))
 
 

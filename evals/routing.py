@@ -21,13 +21,11 @@ from pydantic import BaseModel, ValidationError
 from app.agents.router import Route, route
 from app.config import get_settings
 from app.llm import LLMConfigError, LLMUnavailableError, get_llm
+from evals.common import read_cases, with_retries
 
 HERE = Path(__file__).parent
 CASES_FILE = HERE / "routing_cases.jsonl"
 REPORT_FILE = HERE / "routing_results.md"
-
-MAX_ATTEMPTS = 4
-RETRY_WAIT_SECONDS = 35  # long enough for a per-minute rate limit to pass
 
 
 class PastMessage(BaseModel):
@@ -67,23 +65,16 @@ class Result:
 
 def load_cases(path: Path = CASES_FILE) -> list[Case]:
     """Read the labelled messages, one JSON object per line."""
-    lines = path.read_text(encoding="utf-8").splitlines()
-    return [Case.model_validate_json(line) for line in lines if line.strip()]
+    return read_cases(path, Case)
 
 
 def run_case(llm: BaseChatModel, case: Case, sleep: Callable[[float], None] = time.sleep) -> Result:
     """Route one message, waiting and retrying if the provider is unavailable."""
-    error = ""
-    for attempt in range(MAX_ATTEMPTS):
-        if attempt:
-            sleep(RETRY_WAIT_SECONDS)
-        try:
-            decision = route(llm, case.messages())
-        except LLMUnavailableError as exc:
-            error = str(exc)
-            continue
-        return Result(case, decision.agent.value, decision.reason)
-    return Result(case, None, error)
+    try:
+        decision = with_retries(lambda: route(llm, case.messages()), sleep)
+    except LLMUnavailableError as exc:
+        return Result(case, None, str(exc))
+    return Result(case, decision.agent.value, decision.reason)
 
 
 def accuracy(results: Sequence[Result]) -> float:

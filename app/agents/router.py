@@ -47,10 +47,13 @@ For {DIRECT}, write a short, friendly reply. Never answer a specialist's questio
 ROUTER_PROMPT = _build_prompt()
 
 
-def route(llm: BaseChatModel, messages: Sequence[BaseMessage]) -> RouteDecision:
+def route(
+    llm: BaseChatModel, messages: Sequence[BaseMessage], backup: BaseChatModel | None = None
+) -> RouteDecision:
     """Classify the latest message. An unusable answer goes to the fallback agent."""
     try:
-        decision = invoke_structured(llm, RouteDecision, [SystemMessage(ROUTER_PROMPT), *messages])
+        prompt = [SystemMessage(ROUTER_PROMPT), *messages]
+        decision = invoke_structured(llm, RouteDecision, prompt, backup)
     except StructuredOutputError as exc:
         logger.warning("%s. Using the %s agent.", exc, FALLBACK_AGENT)
         return _fallback("The router's answer could not be read.")

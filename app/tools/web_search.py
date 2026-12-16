@@ -21,20 +21,21 @@ WIKIPEDIA_API = "https://en.wikipedia.org/w/api.php"
 USER_AGENT = "multi-agent-chatbot/0.1 (learning project)"
 
 
-@tool
-def web_search(query: str) -> str:
+@tool(response_format="content_and_artifact")
+def web_search(query: str) -> tuple[str, list[str]]:
     """Search the web and return titles, URLs and short text snippets.
 
     Use a short, specific query, and include the year when the question is about recent events.
     """
     results = _search_engines(query)
     if results:
-        return _format("Web results", results)
+        return _format("Web results", results), _urls(results)
 
     logger.warning("search engines returned nothing usable; trying Wikipedia")
     results = _search_wikipedia(query)
     if results:
-        return _format("Web search was unavailable. Wikipedia results, possibly not current", results)
+        heading = "Web search was unavailable. Wikipedia results, possibly not current"
+        return _format(heading, results), _urls(results)
     raise ValueError("no results from web search or Wikipedia; try a shorter query")
 
 
@@ -69,6 +70,11 @@ def _search_wikipedia(query: str) -> list[dict[str, str]]:
         {"title": p["title"], "href": p["fullurl"], "body": p.get("extract", "")}
         for p in sorted(pages, key=lambda page: page["index"])
     ]
+
+
+def _urls(results: list[dict[str, str]]) -> list[str]:
+    """The artifact: kept with the tool result for our code, but not sent to the model."""
+    return [r["href"] for r in results]
 
 
 def _format(heading: str, results: list[dict[str, str]]) -> str:

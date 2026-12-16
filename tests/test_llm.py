@@ -13,7 +13,7 @@ from langchain_core.messages import AIMessage, HumanMessage
 
 from app.config import Provider, Settings
 from app.errors import explain
-from app.llm import LLMConfigError, LLMUnavailableError, get_llm, invoke_llm
+from app.llm import LLMConfigError, LLMUnavailableError, get_backup_llm, get_llm, invoke_llm
 from tests.conftest import ScriptedLLM
 
 ALL_KEYS = {
@@ -32,6 +32,34 @@ def test_every_provider_can_be_built(provider: Provider) -> None:
 def test_missing_settings_are_named(provider: Provider) -> None:
     with pytest.raises(LLMConfigError, match="is not set"):
         get_llm(Settings(llm_provider=provider))
+
+
+def test_gemini_has_a_backup_model_by_default() -> None:
+    settings = Settings(google_api_key="x")
+    assert "3.1-flash-lite" in get_backup_llm(settings).model
+    assert get_llm(settings).timeout == 30  # gives up sooner, because a backup is ready
+    without_backup = Settings(google_api_key="x", llm_backup_model="none")
+    assert get_llm(without_backup).timeout == 60
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        {"llm_backup_model": "none"},
+        {"llm_model": "same", "llm_backup_model": "same"},
+        {"llm_provider": "ollama"},
+        {"llm_provider": "azure_openai", "llm_backup_model": "other"},
+    ],
+)
+def test_the_backup_can_be_off(options: dict) -> None:
+    assert get_backup_llm(Settings(**ALL_KEYS, **options)) is None
+
+
+def test_the_main_error_is_reported_when_both_models_fail() -> None:
+    main = ScriptedLLM(replies=[ModelRateLimitError("429")])
+    backup = ScriptedLLM(replies=[ModelAPIError("503")])
+    with pytest.raises(LLMUnavailableError, match="limiting your requests"):
+        invoke_llm(main, [HumanMessage("q")], backup)
 
 
 def test_keys_are_hidden_when_settings_are_printed() -> None:

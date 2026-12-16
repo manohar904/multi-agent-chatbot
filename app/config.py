@@ -39,6 +39,9 @@ class Settings(BaseSettings):
 
     llm_provider: Provider = Provider.GEMINI
     llm_model: str | None = None  # None = the provider's default in llm.py
+    # Same provider. None = the provider's default in llm.py, "none" = no backup.
+    llm_backup_model: str | None = None
+    llm_backup_after_seconds: float = Field(default=6, gt=0)
     llm_timeout_seconds: float = Field(default=60, gt=0)
     llm_max_retries: int = Field(default=2, ge=0)
 

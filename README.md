@@ -8,11 +8,13 @@ A chatbot built with Python and LangGraph. A router agent reads each message and
 
 ## Features
 
-- **Routing with structured output:** the router returns a Pydantic object, so it can only choose an agent that exists. It answers small talk itself.
+- **Routing with structured output:** the router returns a Pydantic object, so it can only choose an agent that exists. It answers small talk itself, and common greetings need no model call.
 - **Tool calling:** free web search, a safe calculator and list statistics. Tool errors go back to the model, so it can correct its input.
 - **Conversation memory:** each conversation has a thread ID and is kept in memory or in SQLite.
 - **Five model providers:** Gemini, Ollama, Anthropic, OpenAI and Azure OpenAI, chosen in `.env`.
 - **Two interfaces:** a Streamlit web chat with streaming replies, and a command-line chat.
+- **Backup model:** it takes over when the main model fails, and races it when routing is slow.
+- **Source links:** if an answer used a web search but cites none of the results, the code adds links.
 - **Clear errors:** temporary failures are retried, and the rest are explained in plain words.
 
 ## Architecture
@@ -47,7 +49,9 @@ flowchart TD
 | `app/history.py` | Chooses which past messages the models see |
 | `app/memory.py` | Chooses where conversations are stored |
 | `app/chat.py` | Turns the graph's stream into simple events for user interfaces |
-| `evals/` | Measures how often the router chooses the right agent |
+| `app/race.py` | Starts the backup model when the main one is slow or fails |
+| `app/sources.py` | Adds search links to answers that don't cite any |
+| `evals/` | Measures routing and answers with the real model |
 
 ## Setup
 
@@ -86,8 +90,10 @@ Set these in `.env`, then restart the app.
 | `LLM_MODEL` | depends on the provider | Required for `openai`. Not used by `azure_openai`, which uses its deployment name |
 | `MEMORY_BACKEND` | `memory` | `sqlite` keeps conversations after a restart |
 | `SEARCH_BACKEND` | `duckduckgo,yahoo` | Search engines to use |
-| `LLM_TIMEOUT_SECONDS` | `60` | Time limit for each attempt |
-| `LLM_MAX_RETRIES` | `2` | Retries after a temporary failure. Not used by Ollama |
+| `LLM_BACKUP_MODEL` | `gemini-3.1-flash-lite` for Gemini, none for others | Another model from the same provider. `none` turns it off. Not available for `azure_openai` |
+| `LLM_BACKUP_AFTER_SECONDS` | `6` | How long the router waits before also asking the backup |
+| `LLM_TIMEOUT_SECONDS` | `60` | Time limit for each attempt. At most 30 for the main model if there is a backup |
+| `LLM_MAX_RETRIES` | `2` | Retries after a temporary failure. With a backup, only the backup retries. Not used by Ollama |
 | `LOG_LEVEL` | `INFO` | `DEBUG` shows full error details |
 
 `.env.example` lists the keys each provider needs. With SQLite, continue a command-line conversation using `uv run cli.py --thread <id>`.
@@ -132,15 +138,29 @@ Latest result: **53 of 53 correct** with `gemini-flash-lite-latest` on 16 Decemb
 
 This is a small set written by the project's author, so it catches regressions but doesn't prove that routing is perfect. It checks only the choice of agent, not the quality of the answers. To extend it, add lines to `evals/routing_cases.jsonl`, ideally real messages that were routed wrongly.
 
+## Answer evaluation
+
+```bash
+uv run python -m evals.answers
+```
+
+This asks the whole chatbot 21 questions and checks each answer for the right facts, agent, tool and source links. Latest result: **21 of 21 passed** on 16 December 2026. See the [full report](evals/answer_results.md). The checks look for key facts, so they don't judge style or every detail.
+
+## Speed
+
+In a test of 24 messages on Gemini's free tier, the median full reply took 4.2 seconds, the slowest took 21, and none failed. An earlier test, before the backup model and instant greetings, had a median of 10.5 seconds and 2 failures. The two tests ran at different times and Gemini's own speed varies a lot, so the difference can't be credited to the code alone.
+
 ## Design decisions
 
 - **The calculator never uses `eval()`.** It parses the expression and allows only listed arithmetic operations, with size limits so an input like `9**9**9` can't freeze the app.
 - **Models see a shorter history than the one stored.** They get the last 10 answered turns as plain text. This limits cost, and no agent receives another agent's tool calls.
 - **Retries are left to the provider libraries.** They already retry with backoff, and a second loop would multiply the attempts.
+- **Only the router races two models.** Racing the specialists would stream two answers at once, so their backup starts only after a failure.
 
 ## Limitations
 
 - Free search engines often block automated requests. The app then uses Wikipedia, which may be less current. A production app should use a search API.
 - The web app has no login, so it only accepts connections from your own computer.
 - SQLite conversations are stored unencrypted in `data/`.
-- Answers can be wrong, and the research agent sometimes leaves out its sources.
+- Answers can be wrong. Links added by the code are pages the search found, not proof of each statement.
+- The backup comes from the same provider, so it doesn't help if the whole provider is down.

@@ -10,7 +10,6 @@ from langchain_core.messages import AIMessage, AnyMessage, HumanMessage, ToolMes
 from langgraph.graph.state import CompiledStateGraph
 
 from app.agents.registry import AGENTS
-from app.agents.router import DIRECT
 from app.history import is_answered, split_turns
 
 
@@ -53,7 +52,14 @@ class Token:
     text: str
 
 
-Event = Routed | ToolStarted | ToolFinished | Token
+@dataclass(frozen=True)
+class AnswerReplaced:
+    """Discard the text shown so far and show this: the backup model took over mid-answer."""
+
+    text: str
+
+
+Event = Routed | ToolStarted | ToolFinished | Token | AnswerReplaced
 
 
 @dataclass(frozen=True)
@@ -75,6 +81,7 @@ def thread_config(thread_id: str) -> dict:
 def stream_reply(graph: CompiledStateGraph, text: str, thread_id: str) -> Iterator[Event]:
     """Send a message and yield events while the graph works on the reply."""
     turn: list[AnyMessage] = []
+    shown = ""  # text streamed for the current step
     stream = graph.stream(
         {"messages": [HumanMessage(text)]},
         thread_config(thread_id),
@@ -85,6 +92,7 @@ def stream_reply(graph: CompiledStateGraph, text: str, thread_id: str) -> Iterat
             chunk, metadata = payload
             # Skips the router's JSON and the raw tool results.
             if metadata["langgraph_node"] in AGENTS and chunk.text:
+                shown += chunk.text
                 yield Token(chunk.text)
             continue
         for update in payload.values():
@@ -92,17 +100,23 @@ def stream_reply(graph: CompiledStateGraph, text: str, thread_id: str) -> Iterat
                 yield Routed(update["agent"], update["route_reason"])
             for message in update.get("messages", []):
                 turn.append(message)
-                yield from _message_events(message, turn, update)
+                yield from _message_events(message, turn, shown)
+            shown = ""
 
 
-def _message_events(message: AnyMessage, turn: list[AnyMessage], update: dict) -> Iterator[Event]:
+def _message_events(message: AnyMessage, turn: list[AnyMessage], shown: str) -> Iterator[Event]:
     if isinstance(message, ToolMessage):
         yield ToolFinished(_tool_use(message, turn))
     elif isinstance(message, AIMessage):
         for call in message.tool_calls:
             yield ToolStarted(call["name"])
-        if update.get("agent") == DIRECT:  # small talk isn't streamed token by token
-            yield Token(message.text)
+        if message.tool_calls or message.text == shown:
+            return
+        # The stored answer has more than was streamed: small talk, or links added by our code.
+        if message.text.startswith(shown):
+            yield Token(message.text[len(shown) :])
+        else:
+            yield AnswerReplaced(message.text)
 
 
 def load_turns(graph: CompiledStateGraph, thread_id: str) -> list[Turn]:
