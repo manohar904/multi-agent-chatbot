@@ -15,11 +15,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from app.chat import (  # noqa: E402
     AnswerReplaced,
+    Conversation,
     Routed,
     Token,
     ToolFinished,
     ToolStarted,
     ToolUse,
+    list_conversations,
     load_turns,
     stream_reply,
 )
@@ -133,6 +135,26 @@ def show_documents(thread_id: str) -> None:
     st.caption("Files stay on this computer, but passages used in answers are sent to the model provider.")
 
 
+def open_conversation(thread_id: str) -> None:
+    """Switch to a stored conversation."""
+    st.query_params["thread"] = thread_id
+
+
+def show_conversations(conversations: list[Conversation], thread_id: str) -> None:
+    """List past conversations. The open one has a border."""
+    if not conversations:
+        return
+    st.subheader("Conversations")
+    for conversation in conversations:
+        st.button(
+            to_markdown(conversation.title),
+            key=f"open-{conversation.thread_id}",
+            type="secondary" if conversation.thread_id == thread_id else "tertiary",
+            on_click=open_conversation,
+            args=(conversation.thread_id,),
+        )
+
+
 def current_thread_id() -> str:
     """Keep the conversation ID in the URL, so refreshing the page doesn't lose the chat."""
     if "thread" not in st.query_params:
@@ -156,6 +178,8 @@ def main() -> None:
             st.query_params.pop("thread", None)
         thread_id = current_thread_id()
         show_documents(thread_id)
+        conversations = list_conversations(graph)
+        show_conversations(conversations, thread_id)
         st.divider()
         st.caption(f"Conversation: {thread_id}")
         st.caption(f"Model provider: {settings.llm_provider}")
@@ -172,6 +196,10 @@ def main() -> None:
                 st.error(f"{exc}\n\nYour message was not answered. Please send it again.")
             except GraphRecursionError:
                 st.error("The agent used too many tool calls without reaching an answer.")
+            else:
+                # The sidebar was drawn before this message, so move this conversation to the top.
+                if not conversations or conversations[0].thread_id != thread_id:
+                    st.rerun()
 
 
 main()

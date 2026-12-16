@@ -11,7 +11,7 @@ A chatbot built with Python and LangGraph. A router agent reads each message and
 - **Routing with structured output:** the router returns a Pydantic object, so it can only choose an agent that exists. It answers small talk itself, and common greetings need no model call.
 - **Tool calling:** free web search, a safe calculator and list statistics. Tool errors go back to the model, so it can correct its input.
 - **Questions about your files:** upload PDF, text or Markdown files and ask about them. Answers cite the file and page. Search combines meaning and keywords, and its index stays on your computer.
-- **Conversation memory:** each conversation has a thread ID and is kept in memory or in SQLite.
+- **Conversation memory:** each conversation has a thread ID and is kept in memory or in SQLite. The web chat lists the 20 most recent ones in the sidebar, so you can reopen them.
 - **Five model providers:** Gemini, Ollama, Anthropic, OpenAI and Azure OpenAI, chosen in `.env`.
 - **Two interfaces:** a Streamlit web chat with streaming replies, and a command-line chat.
 - **Backup model:** it takes over when the main model fails, and races it when routing is slow.
@@ -119,7 +119,7 @@ Set these in `.env`, then restart the app.
 | `LLM_MAX_RETRIES` | `2` | Retries after a temporary failure. With a backup, only the backup retries. Not used by Ollama |
 | `LOG_LEVEL` | `INFO` | `DEBUG` shows full error details |
 
-`.env.example` lists the keys each provider needs. With SQLite, continue a command-line conversation using `uv run cli.py --thread <id>`.
+`.env.example` lists the keys each provider needs. With SQLite, the sidebar also lists conversations from before a restart and from the command line. Continue a command-line conversation using `uv run cli.py --thread <id>`.
 
 ## Add an agent
 
@@ -193,7 +193,7 @@ In a test of 24 messages on Gemini's free tier, the median full reply took 4.2 s
 ## Limitations
 
 - Free search engines often block automated requests. The app then uses Wikipedia, which may be less current. A production app should use a search API.
-- The web app has no login, so it only accepts connections from your own computer.
+- The web app has no login, so it only accepts connections from your own computer. Anyone who opens it there can see every listed conversation.
 - With SQLite, conversations and document text are stored unencrypted in `data/`.
 - Scanned PDFs aren't supported, because there is no text recognition. The document search model is made for English.
 - A very long document can't be read whole in one reply, because each agent has a limit of 3 rounds of tool calls.

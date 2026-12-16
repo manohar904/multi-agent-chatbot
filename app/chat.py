@@ -11,6 +11,10 @@ from langgraph.graph.state import CompiledStateGraph
 
 from app.agents.registry import AGENTS
 from app.history import is_answered, split_turns
+from app.memory import recent_thread_ids
+
+MAX_CONVERSATIONS = 20  # how many past conversations to list
+MAX_TITLE_CHARS = 40
 
 
 @dataclass(frozen=True)
@@ -73,6 +77,14 @@ class Turn:
     answer: str | None
 
 
+@dataclass(frozen=True)
+class Conversation:
+    """A stored conversation. The title is its first question, shortened."""
+
+    thread_id: str
+    title: str
+
+
 def thread_config(thread_id: str) -> dict:
     """Return the LangGraph config that selects one conversation."""
     return {"configurable": {"thread_id": thread_id}}
@@ -123,6 +135,20 @@ def load_turns(graph: CompiledStateGraph, thread_id: str) -> list[Turn]:
     """Return a stored conversation, oldest first."""
     state = graph.get_state(thread_config(thread_id)).values
     return [_to_turn(messages) for messages in split_turns(state.get("messages", []))]
+
+
+def list_conversations(graph: CompiledStateGraph) -> list[Conversation]:
+    """Return the stored conversations, most recently used first."""
+    found = []
+    for thread_id in recent_thread_ids(graph.checkpointer, MAX_CONVERSATIONS):
+        if turns := load_turns(graph, thread_id):
+            found.append(Conversation(thread_id, _shorten(turns[0].question)))
+    return found
+
+
+def _shorten(text: str) -> str:
+    text = " ".join(text.split())
+    return text if len(text) <= MAX_TITLE_CHARS else text[: MAX_TITLE_CHARS - 3].rstrip() + "..."
 
 
 def _to_turn(messages: list[AnyMessage]) -> Turn:

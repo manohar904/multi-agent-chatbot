@@ -52,3 +52,21 @@ def test_lists_and_removes_documents(monkeypatch) -> None:
     assert not page.exception
     assert "lease.txt" not in [caption.value for caption in page.sidebar.caption]
     assert store.documents(thread_id) == []
+
+
+def test_reopens_a_past_conversation(monkeypatch) -> None:
+    page = start(monkeypatch, ScriptedLLM(routes=[to("direct", "Reply one"), to("direct", "Reply two")]))
+    assert "Conversations" not in [heading.value for heading in page.sidebar.subheader]
+    page.chat_input[0].set_value("question one").run()
+    first = page.query_params["thread"]
+    assert page.button(key=f"open-{first}").label == "question one"  # listed straight away
+
+    page.sidebar.button[0].click().run()  # New conversation
+    assert not page.chat_message
+    page.chat_input[0].set_value("question two").run()
+    titles = [b.label for b in page.sidebar.button if b.key and b.key.startswith("open-")]
+    assert titles == ["question two", "question one"]
+
+    page.button(key=f"open-{first}").click().run()
+    assert not page.exception
+    assert [message.markdown[0].value for message in page.chat_message] == ["question one", "Reply one"]

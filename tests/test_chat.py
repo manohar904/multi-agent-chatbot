@@ -1,18 +1,23 @@
+import pytest
 from langchain_core.messages import AIMessage
 from langgraph.checkpoint.memory import MemorySaver
 
 from app.chat import (
     AnswerReplaced,
+    Conversation,
     Routed,
     Token,
     ToolFinished,
     ToolStarted,
     ToolUse,
+    list_conversations,
     load_turns,
     stream_reply,
 )
+from app.config import Settings
 from app.graph import build_graph
 from app.llm import LLMUnavailableError
+from app.memory import get_checkpointer
 from app.tools import web_search
 from tests.conftest import ScriptedLLM, to, tool_call
 
@@ -69,3 +74,19 @@ def test_a_failed_turn_has_no_answer() -> None:
     except LLMUnavailableError:
         pass
     assert load_turns(graph, "t")[0].answer is None
+
+
+@pytest.mark.parametrize("backend", ["memory", "sqlite"])
+def test_lists_conversations_by_latest_use(backend: str, tmp_path, monkeypatch) -> None:
+    checkpointer = get_checkpointer(Settings(memory_backend=backend, sqlite_path=tmp_path / "c.db"))
+    graph = build_graph(ScriptedLLM(routes=[to("direct", "Ok")] * 4), checkpointer)
+    assert list_conversations(graph) == []
+    load_turns(graph, "opened but never used")
+    for thread_id, text in [("a", "first\nquestion"), ("b", "long " * 20), ("c", "third"), ("a", "more")]:
+        list(stream_reply(graph, text, thread_id))
+    shortened = "long long long long long long long lo..."
+    assert list_conversations(graph) == [
+        Conversation("a", "first question"), Conversation("c", "third"), Conversation("b", shortened),
+    ]
+    monkeypatch.setattr("app.chat.MAX_CONVERSATIONS", 2)
+    assert [c.thread_id for c in list_conversations(graph)] == ["a", "c"]
