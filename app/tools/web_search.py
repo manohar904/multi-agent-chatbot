@@ -33,20 +33,21 @@ _TAVILY_ERRORS = {
 
 
 @tool(response_format="content_and_artifact")
-def web_search(query: str) -> tuple[str, list[str]]:
+def web_search(query: str) -> tuple[str, list[dict[str, str]]]:
     """Search the web and return titles, URLs and short text snippets.
 
     Use a short, specific query, and include the year when the question is about recent events.
     """
+    # The second value is kept with the tool result for app/sources.py, but not sent to the model.
     results = _search_engines(query) or _search_tavily(query)
     if results:
-        return _format("Web results", results), _urls(results)
+        return _format("Web results", results), results
 
     logger.warning("web search returned nothing usable; trying Wikipedia")
     results = _search_wikipedia(query)
     if results:
         heading = "Web search was unavailable. Wikipedia results, possibly not current"
-        return _format(heading, results), _urls(results)
+        return _format(heading, results), results
     raise ValueError("no results from web search or Wikipedia; try a shorter query")
 
 
@@ -109,13 +110,7 @@ def _search_wikipedia(query: str) -> list[dict[str, str]]:
     ]
 
 
-def _urls(results: list[dict[str, str]]) -> list[str]:
-    """The artifact: kept with the tool result for our code, but not sent to the model."""
-    return [r["href"] for r in results]
-
-
 def _format(heading: str, results: list[dict[str, str]]) -> str:
-    items = (
-        f"[{i}] {r['title']}\nURL: {r['href']}\n{r['body']}" for i, r in enumerate(results, start=1)
-    )
+    # Not numbered: models then cite "[1]", which means nothing to the user, instead of the URL.
+    items = (f"Title: {r['title']}\nURL: {r['href']}\n{r['body']}" for r in results)
     return f"{heading}:\n\n" + "\n\n".join(items)

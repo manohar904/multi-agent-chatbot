@@ -31,7 +31,7 @@ def test_a_good_answer_passes() -> None:
 
 def test_every_kind_of_problem_is_reported() -> None:
     failed_tool = used("calculate", status="error")
-    search = used("web_search", artifact=["https://x"])
+    search = used("web_search", artifact=[{"title": "", "href": "https://x", "body": ""}])
     problems = check(CASE, "research", turn("No idea", failed_tool, search))
     assert problems == [
         "missing: 12597", "wrong agent: research", "calculate was not used successfully", "no source link",

@@ -36,7 +36,7 @@ def test_formats_results_and_drops_redirect_links(monkeypatch) -> None:
         {"title": "Python", "href": "https://python.org", "body": "A language"},
     ])
     result = search()
-    assert "[1] Python\nURL: https://python.org\nA language" in result
+    assert "Title: Python\nURL: https://python.org\nA language" in result
     assert "/go/v1" not in result
 
 
@@ -81,9 +81,9 @@ def test_tavily_is_used_when_engines_are_blocked(monkeypatch) -> None:
     result = module.web_search.invoke(
         {"type": "tool_call", "id": "1", "name": "web_search", "args": {"query": "python"}}
     )
-    assert "[1] Python\nURL: https://python.org\nxxx" in result.text
+    assert "Title: Python\nURL: https://python.org\nxxx" in result.text
     assert len(result.text) < 1200  # long snippets are cut
-    assert result.artifact == ["https://python.org"]
+    assert [page["href"] for page in result.artifact] == ["https://python.org"]
     [request] = requests
     assert request["json"]["query"] == "python"
     assert request["headers"] == {"Authorization": "Bearer tvly-secret"}

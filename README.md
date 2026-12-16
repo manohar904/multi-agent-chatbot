@@ -15,7 +15,7 @@ A chatbot built with Python and LangGraph. A router agent reads each message and
 - **Five model providers:** Gemini, Ollama, Anthropic, OpenAI and Azure OpenAI, chosen in `.env`.
 - **Two interfaces:** a Streamlit web chat with streaming replies, and a command-line chat.
 - **Backup model:** it takes over when the main model fails, and races it when routing is slow. It can come from another provider, in case the whole main one is down.
-- **Source links:** if an answer used a web search but cites none of the results, the code adds links.
+- **Source links:** if an answer used a web search but cites none of the results, the code adds links to the pages that share the most numbers and names with the answer. If no page matches, it says so.
 - **Clear errors:** temporary failures are retried, and the rest are explained in plain words.
 
 ## Architecture
@@ -56,7 +56,7 @@ flowchart TD
 | `app/memory.py` | Chooses where conversations are stored |
 | `app/chat.py` | Turns the graph's stream into simple events for user interfaces |
 | `app/race.py` | Starts the backup model when the main one is slow or fails |
-| `app/sources.py` | Adds search links to answers that don't cite any |
+| `app/sources.py` | Adds the best matching search links to answers that don't cite any |
 | `evals/` | Measures routing, answers and document search |
 
 ## Setup
@@ -213,5 +213,5 @@ In a test of 24 messages on Gemini's free tier, the median full reply took 4.2 s
 - With SQLite, conversations and document text are stored unencrypted in `data/`.
 - Scanned PDFs aren't supported, because there is no text recognition. The document search model is made for English.
 - A very long document can't be read whole in one reply, because each agent has a limit of 3 rounds of tool calls.
-- Answers can be wrong. Links added by the code are pages the search found, not proof of each statement.
+- Answers can be wrong. Links added by the code are chosen by matching words and numbers, so they aren't proof of each statement.
 - By default, the backup comes from the same provider, so it doesn't help if the whole provider is down. Set `LLM_BACKUP_PROVIDER` to avoid this.

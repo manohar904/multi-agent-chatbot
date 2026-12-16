@@ -27,7 +27,7 @@ from app.documents.store import get_document_store
 from app.graph import build_graph
 from app.history import current_turn
 from app.llm import LLMConfigError, LLMUnavailableError, get_backup_llm, get_llm
-from app.sources import searched_urls
+from app.sources import cites_any, searched_pages
 from evals.common import read_cases, with_retries
 
 HERE = Path(__file__).parent
@@ -66,8 +66,8 @@ def check(case: Case, agent: str, turn: Sequence[AnyMessage]) -> list[str]:
     used = {m.name for m in turn if isinstance(m, ToolMessage) and m.status != "error"}
     if case.tool and case.tool not in used:
         problems.append(f"{case.tool} was not used successfully")
-    urls = searched_urls(turn)
-    if urls and not any(url in answer for url in urls):
+    pages = searched_pages(turn)
+    if pages and not cites_any(answer, list(pages)):
         problems.append("no source link")
     return problems
 
