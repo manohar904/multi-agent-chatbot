@@ -7,7 +7,8 @@
 {"question": "Who wrote Dracula?", "agent": "research", "must_match": ["Stoker"]}
 {"question": "What is the chemical symbol for tungsten?", "agent": "research", "must_match": ["\\bW\\b"]}
 {"question": "In which year did Apollo 11 land on the Moon?", "agent": "research", "must_match": ["1969"]}
-{"question": "What is the latest stable version of Python?", "agent": "research", "must_match": ["\\b3\\.\\d+"], "tool": "web_search"}
+{"question": "What is the latest stable version of Python?", "agent": "research", "latest": "python", "tool": "web_search"}
+{"question": "What is the latest LTS version of Node.js?", "agent": "research", "latest": "node", "tool": "web_search"}
 {"question": "Who is the current CEO of Microsoft?", "agent": "research", "must_match": ["Nadella"], "tool": "web_search"}
 {"question": "Which country won the most recent ICC Men's T20 World Cup?", "agent": "research", "must_match": ["India"], "tool": "web_search"}
 {"question": "Do Indian citizens need a visa for Japan right now?", "agent": "travel", "must_match": ["visa", "embassy|consulate|official"], "tool": "web_search"}

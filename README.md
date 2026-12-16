@@ -181,7 +181,9 @@ This is a small set written by the project's author, so it catches regressions b
 uv run python -m evals.answers
 ```
 
-This asks the whole chatbot 27 questions, 6 of them about uploaded files, and checks each answer for the right facts, agent, tool and source links. Latest result: **27 of 27 passed** on 16 December 2026. See the [full report](evals/answer_results.md). The checks look for key facts, so they don't judge style or every detail.
+This asks the whole chatbot 28 questions, 6 of them about uploaded files, and checks each answer for the right facts, agent, tool and source links. For the latest versions of Python and Node.js, it compares the answer with python.org and nodejs.org.
+
+Latest full result: **27 of 27 passed** on 16 December 2026. See the [full report](evals/answer_results.md). That run was before the version check was added, with the Node.js question. When the new check was tried on 8 answers to each, 6 of 8 were right for Python and 8 of 8 for Node.js. The research agent's instructions were then improved, but the effect hasn't been measured yet. The checks look for key facts, so they don't judge style or every detail.
 
 ## Retrieval evaluation
 

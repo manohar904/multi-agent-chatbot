@@ -1,11 +1,13 @@
 import re
 
+import pytest
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
 from app.graph import build_graph
 from evals import answers
 from evals.answers import CASES_FILE, Case, build_report, check, run_case
 from evals.common import read_cases
+from evals.current import PRODUCTS, first_series
 from tests.conftest import ScriptedLLM, to, tool_call
 
 CASE = Case(question="q", agent="math", must_match=["12597"], tool="calculate")
@@ -21,7 +23,7 @@ def used(name: str, **extra) -> ToolMessage:
 
 def test_the_dataset_is_valid() -> None:
     for case in read_cases(CASES_FILE, Case):
-        assert case.must_match
+        assert case.must_match or case.latest in PRODUCTS
         assert all(re.compile(pattern) for pattern in case.must_match)
 
 
@@ -72,3 +74,32 @@ def test_sample_files_stay_out_of_the_users_documents(monkeypatch, tmp_path, cap
     monkeypatch.setattr(answers, "get_backup_llm", lambda settings: None)
     assert answers.main() == 0  # the tool found the file
     assert not database.exists()
+
+
+@pytest.mark.parametrize(
+    ("product", "answer", "series"),
+    [
+        ("python", "The latest is **Python 3.15.3**. Python 3.14 is older.", "3.15"),
+        ("python", "Python 3.14 is the latest. Python 3.15 is in beta.", "3.14"),
+        ("python", "I could not find it.", None),
+        ("node", "The latest LTS version is **Node.js 26** (v26.15.0).", "26"),
+        ("node", "It is **v24.1.0**, and Node.js 26 is current.", "24"),
+        ("node", "Node.js version 26.15.0", "26"),
+    ],
+)
+def test_the_first_version_mentioned_counts(product: str, answer: str, series: str | None) -> None:
+    assert first_series(product, answer) == series
+
+
+def test_the_current_series_is_read_from_official_data() -> None:
+    python = [{"name": "Python 3.14.11", "is_latest": False}, {"name": "Python 3.15.3", "is_latest": True}]
+    node = [{"version": "v27.1.0", "lts": False}, {"version": "v26.15.0", "lts": "Name"}]
+    assert PRODUCTS["python"].find_series(python) == "3.15"
+    assert PRODUCTS["node"].find_series(node) == "26"
+
+
+def test_an_out_of_date_version_fails() -> None:
+    case = Case(question="q", agent="research", latest="python")
+    assert check(case, "research", turn("Python 3.15.3"), {"python": "3.15"}) == []
+    problems = check(case, "research", turn("Python 3.14"), {"python": "3.15"})
+    assert problems == ["out of date: says 3.14, current is 3.15"]

@@ -123,3 +123,22 @@ def test_tavily_is_not_called_without_a_key(monkeypatch) -> None:
     fake_wikipedia(monkeypatch, [{"title": "W", "fullurl": "https://w", "extract": "a", "index": 1}])
     assert "https://w" in search()
     assert requests == []
+
+
+@pytest.mark.parametrize(
+    ("query", "sent", "sites"),
+    [
+        ("site:python.org/downloads/", "python.org", ["python.org"]),
+        ("site:python.org latest release", "site:python.org latest release", None),
+    ],
+)
+def test_a_query_that_only_names_a_site_searches_that_site(
+    monkeypatch, query: str, sent: str, sites: list[str] | None
+) -> None:
+    fake_engines(monkeypatch, DDGSException("blocked"))
+    found = {"title": "T", "url": "https://x", "content": "c"}
+    requests = fake_tavily(monkeypatch, httpx.Response(200, json={"results": [found]}))
+    module.web_search.invoke({"query": query})
+    [request] = requests
+    assert request["json"]["query"] == sent
+    assert request["json"].get("include_domains") == sites

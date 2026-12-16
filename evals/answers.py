@@ -10,11 +10,12 @@ import statistics
 import sys
 import time
 import uuid
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
 
+import httpx
 from langchain_core.messages import AnyMessage, HumanMessage, ToolMessage
 from langgraph.checkpoint.memory import MemorySaver
 from langgraph.graph.state import CompiledStateGraph
@@ -29,6 +30,7 @@ from app.history import current_turn
 from app.llm import LLMConfigError, LLMUnavailableError, get_backup_llm, get_llm
 from app.sources import cites_any, searched_pages
 from evals.common import read_cases, with_retries
+from evals.current import current_series, first_series
 
 HERE = Path(__file__).parent
 CASES_FILE = HERE / "answer_cases.jsonl"
@@ -40,7 +42,8 @@ class Case(BaseModel):
 
     question: str
     agent: Route
-    must_match: list[str]  # regular expressions, all required
+    must_match: list[str] = []  # regular expressions, all required
+    latest: str | None = None  # a product in evals/current.py whose current version is the answer
     tool: str | None = None
     before: list[str] = []  # earlier messages to send first
     files: list[str] = []  # documents from evals/files to upload first
@@ -56,11 +59,17 @@ class Result:
     seconds: float | None  # None if the provider never answered
 
 
-def check(case: Case, agent: str, turn: Sequence[AnyMessage]) -> list[str]:
-    """Return what is wrong with an answer."""
+def check(
+    case: Case, agent: str, turn: Sequence[AnyMessage], current: Mapping[str, str] | None = None
+) -> list[str]:
+    """Return what is wrong with an answer. `current` holds the official current versions."""
     answer = turn[-1].text
     plain = re.sub(r"(?<=\d),(?=\d)", "", answer)  # 12,597 -> 12597
     problems = [f"missing: {p}" for p in case.must_match if not re.search(p, plain, re.IGNORECASE)]
+    if case.latest:
+        expected, given = (current or {})[case.latest], first_series(case.latest, answer)
+        if given != expected:
+            problems.append(f"out of date: says {given}, current is {expected}")
     if agent != case.agent:
         problems.append(f"wrong agent: {agent}")
     used = {m.name for m in turn if isinstance(m, ToolMessage) and m.status != "error"}
@@ -73,7 +82,10 @@ def check(case: Case, agent: str, turn: Sequence[AnyMessage]) -> list[str]:
 
 
 def run_case(
-    graph: CompiledStateGraph, case: Case, sleep: Callable[[float], None] = time.sleep
+    graph: CompiledStateGraph,
+    case: Case,
+    sleep: Callable[[float], None] = time.sleep,
+    current: Mapping[str, str] | None = None,
 ) -> Result:
     """Ask the question in a new conversation and check the answer."""
     thread_id = uuid.uuid4().hex
@@ -95,7 +107,7 @@ def run_case(
         return Result(case, [f"no answer: {exc}"], "", None)
     seconds = time.perf_counter() - started
     turn = current_turn(state["messages"])
-    return Result(case, check(case, state["agent"], turn), turn[-1].text, seconds)
+    return Result(case, check(case, state["agent"], turn, current), turn[-1].text, seconds)
 
 
 def build_report(results: Sequence[Result], model: str) -> str:
@@ -142,8 +154,13 @@ def main() -> int:
     cases = read_cases(CASES_FILE, Case)
     if args.agent:
         cases = [case for case in cases if case.agent == args.agent]
+    try:
+        current = {case.latest: current_series(case.latest) for case in cases if case.latest}
+    except httpx.HTTPError as exc:
+        print(f"Can't look up the current versions: {exc}", file=sys.stderr)
+        return 1
     for number, case in enumerate(cases, start=1):
-        result = run_case(graph, case)
+        result = run_case(graph, case, current=current)
         results.append(result)
         print(f"[{number}/{len(cases)}] {'FAIL' if result.problems else 'PASS'} {case.question}", flush=True)
         if result.problems:

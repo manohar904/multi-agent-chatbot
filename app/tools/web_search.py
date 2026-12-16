@@ -7,6 +7,7 @@
 """
 
 import logging
+import re
 
 import httpx
 from ddgs import DDGS
@@ -66,10 +67,14 @@ def _search_tavily(query: str) -> list[dict[str, str]]:
     key = get_settings().tavily_api_key
     if key is None:
         return []
+    request = {"query": query, "max_results": MAX_RESULTS}
+    if not re.sub(r"site:\S+", "", query).strip():  # Tavily rejects a query that only names sites
+        sites = re.findall(r"site:(?:https?://)?([^\s/]+)", query)
+        request |= {"query": " ".join(sites), "include_domains": sites}
     try:
         response = httpx.post(
             TAVILY_API,
-            json={"query": query, "max_results": MAX_RESULTS},
+            json=request,
             headers={"Authorization": f"Bearer {key.get_secret_value()}"},
             timeout=TIMEOUT_SECONDS,
         )
