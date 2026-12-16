@@ -1,7 +1,8 @@
-"""Free web search that needs no API key.
+"""Web search. Each source is tried only if the one before it returned nothing.
 
-The ddgs library reads public search pages, and those engines often block automated
-requests. When they do, Wikipedia's official API is used instead.
+1. Tavily, a search API, if TAVILY_API_KEY is set.
+2. Free search engines, through the ddgs library. They often block automated requests.
+3. Wikipedia's official API.
 """
 
 import logging
@@ -17,8 +18,17 @@ logger = logging.getLogger(__name__)
 
 MAX_RESULTS = 5
 TIMEOUT_SECONDS = 10
+TAVILY_API = "https://api.tavily.com/search"
+MAX_SNIPPET_CHARS = 1000
 WIKIPEDIA_API = "https://en.wikipedia.org/w/api.php"
 USER_AGENT = "multi-agent-chatbot/0.1 (learning project)"
+
+_TAVILY_ERRORS = {
+    401: "it rejected the API key. Check TAVILY_API_KEY in .env",
+    429: "too many requests",
+    432: "the key's or plan's limit is used up",
+    433: "the pay-as-you-go limit is used up",
+}
 
 
 @tool(response_format="content_and_artifact")
@@ -27,7 +37,7 @@ def web_search(query: str) -> tuple[str, list[str]]:
 
     Use a short, specific query, and include the year when the question is about recent events.
     """
-    results = _search_engines(query)
+    results = _search_tavily(query) or _search_engines(query)
     if results:
         return _format("Web results", results), _urls(results)
 
@@ -37,6 +47,32 @@ def web_search(query: str) -> tuple[str, list[str]]:
         heading = "Web search was unavailable. Wikipedia results, possibly not current"
         return _format(heading, results), _urls(results)
     raise ValueError("no results from web search or Wikipedia; try a shorter query")
+
+
+def _search_tavily(query: str) -> list[dict[str, str]]:
+    key = get_settings().tavily_api_key
+    if key is None:
+        return []
+    try:
+        response = httpx.post(
+            TAVILY_API,
+            json={"query": query, "max_results": MAX_RESULTS},
+            headers={"Authorization": f"Bearer {key.get_secret_value()}"},
+            timeout=TIMEOUT_SECONDS,
+        )
+        response.raise_for_status()
+        results = response.json()["results"]
+    except httpx.HTTPStatusError as exc:
+        status = exc.response.status_code
+        reason = _TAVILY_ERRORS.get(status, f"it returned error {status}")
+        logger.warning("Tavily search failed: %s. Using the free search engines.", reason)
+        return []
+    except (httpx.HTTPError, ValueError, KeyError) as exc:
+        logger.warning("Tavily search failed: %s. Using the free search engines.", type(exc).__name__)
+        return []
+    return [
+        {"title": r["title"], "href": r["url"], "body": r["content"][:MAX_SNIPPET_CHARS]} for r in results
+    ]
 
 
 def _search_engines(query: str) -> list[dict[str, str]]:

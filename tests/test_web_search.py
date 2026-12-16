@@ -56,3 +56,61 @@ def test_reports_failure_when_nothing_works(monkeypatch) -> None:
     fake_wikipedia(monkeypatch, None)
     with pytest.raises(ValueError, match="no results"):
         search()
+
+
+def fake_tavily(monkeypatch: pytest.MonkeyPatch, outcome: httpx.Response | Exception) -> list[dict]:
+    """Set a key, answer Tavily requests with `outcome`, and return the list of requests made."""
+    requests = []
+
+    def post(url: str, **kwargs) -> httpx.Response:
+        requests.append({"url": url, **kwargs})
+        if isinstance(outcome, Exception):
+            raise outcome
+        outcome.request = httpx.Request("POST", url)
+        return outcome
+
+    monkeypatch.setenv("TAVILY_API_KEY", "tvly-secret")
+    monkeypatch.setattr(module.httpx, "post", post)
+    return requests
+
+
+def test_tavily_is_used_first_when_there_is_a_key(monkeypatch) -> None:
+    fake_engines(monkeypatch, AssertionError("should not be called"))
+    found = {"title": "Python", "url": "https://python.org", "content": "x" * 5000, "score": 0.9}
+    requests = fake_tavily(monkeypatch, httpx.Response(200, json={"results": [found]}))
+    result = module.web_search.invoke(
+        {"type": "tool_call", "id": "1", "name": "web_search", "args": {"query": "python"}}
+    )
+    assert "[1] Python\nURL: https://python.org\nxxx" in result.text
+    assert len(result.text) < 1200  # long snippets are cut
+    assert result.artifact == ["https://python.org"]
+    [request] = requests
+    assert request["json"]["query"] == "python"
+    assert request["headers"] == {"Authorization": "Bearer tvly-secret"}
+
+
+@pytest.mark.parametrize(
+    ("outcome", "reason"),
+    [
+        (httpx.Response(401), "Check TAVILY_API_KEY"),
+        (httpx.Response(432), "limit is used up"),
+        (httpx.Response(500), "error 500"),
+        (httpx.Response(200, text="not json"), "JSONDecodeError"),
+        (httpx.Response(200, json={}), "KeyError"),
+        (httpx.ConnectTimeout("slow"), "ConnectTimeout"),
+    ],
+)
+def test_free_engines_take_over_when_tavily_fails(monkeypatch, caplog, outcome, reason: str) -> None:
+    fake_tavily(monkeypatch, outcome)
+    fake_engines(monkeypatch, [{"title": "Free", "href": "https://free", "body": "b"}])
+    assert "https://free" in search()
+    assert reason in caplog.text
+    assert "tvly-secret" not in caplog.text
+
+
+def test_tavily_is_not_called_without_a_key(monkeypatch) -> None:
+    requests = fake_tavily(monkeypatch, AssertionError("should not be called"))
+    monkeypatch.delenv("TAVILY_API_KEY")
+    fake_engines(monkeypatch, [{"title": "Free", "href": "https://free", "body": "b"}])
+    assert "https://free" in search()
+    assert requests == []

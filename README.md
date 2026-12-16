@@ -9,7 +9,7 @@ A chatbot built with Python and LangGraph. A router agent reads each message and
 ## Features
 
 - **Routing with structured output:** the router returns a Pydantic object, so it can only choose an agent that exists. It answers small talk itself, and common greetings need no model call.
-- **Tool calling:** free web search, a safe calculator and list statistics. Tool errors go back to the model, so it can correct its input.
+- **Tool calling:** web search (free, or through Tavily), a safe calculator and list statistics. Tool errors go back to the model, so it can correct its input.
 - **Questions about your files:** upload PDF, Word, text or Markdown files and ask about them. Answers cite the file, and the page for PDFs. Search combines meaning and keywords, and its index stays on your computer.
 - **Conversation memory:** each conversation has a thread ID and is kept in memory or in SQLite. Both interfaces list the 20 most recent ones, so you can reopen or delete them. Deleting a conversation also deletes its uploaded documents.
 - **Five model providers:** Gemini, Ollama, Anthropic, OpenAI and Azure OpenAI, chosen in `.env`.
@@ -122,13 +122,16 @@ Set these in `.env`, then restart the app.
 | `LLM_PROVIDER` | `gemini` | `gemini`, `ollama`, `anthropic`, `openai` or `azure_openai` |
 | `LLM_MODEL` | depends on the provider | Required for `openai`. Not used by `azure_openai`, which uses its deployment name |
 | `MEMORY_BACKEND` | `memory` | `sqlite` keeps conversations and uploaded documents after a restart |
-| `SEARCH_BACKEND` | `duckduckgo,yahoo` | Search engines to use |
+| `TAVILY_API_KEY` | none | Searches with Tavily first, which is more reliable |
+| `SEARCH_BACKEND` | `duckduckgo,yahoo` | Free search engines, used without a Tavily key or when Tavily fails |
 | `LLM_BACKUP_PROVIDER` | the same provider | Take the backup from another provider. Its API key must be set too |
 | `LLM_BACKUP_MODEL` | `gemini-3.1-flash-lite` for Gemini, none for others. With another provider, that provider's default model | The backup model. `none` turns it off. Required if `LLM_BACKUP_PROVIDER` is `openai`. `azure_openai` uses its deployment name, and can't back itself up |
 | `LLM_BACKUP_AFTER_SECONDS` | `6` | How long the router waits before also asking the backup |
 | `LLM_TIMEOUT_SECONDS` | `60` | Time limit for each attempt. At most 30 for the main model if there is a backup |
 | `LLM_MAX_RETRIES` | `2` | Retries after a temporary failure. With a backup, only the backup retries. Not used by Ollama |
 | `LOG_LEVEL` | `INFO` | `DEBUG` shows full error details |
+
+For better web search, create a free key at https://app.tavily.com and set `TAVILY_API_KEY`. In December 2026, the free plan included 1,000 searches a month and needed no credit card. Search queries are then sent to Tavily. Without a key, or if Tavily fails, the app uses the free search engines, then Wikipedia.
 
 `.env.example` lists the keys each provider needs. With SQLite, both interfaces share the same conversations and keep them after a restart. To start the command line in one of them, use `uv run cli.py --thread <id>`.
 
@@ -204,7 +207,7 @@ In a test of 24 messages on Gemini's free tier, the median full reply took 4.2 s
 
 ## Limitations
 
-- Free search engines often block automated requests. The app then uses Wikipedia, which may be less current. A production app should use a search API.
+- Free search engines often block automated requests. The app then uses Wikipedia, which may be less current. Set `TAVILY_API_KEY` to avoid this.
 - The web app has no login, so it only accepts connections from your own computer. Anyone who opens it there can see every listed conversation.
 - With SQLite, conversations and document text are stored unencrypted in `data/`.
 - Scanned PDFs aren't supported, because there is no text recognition. The document search model is made for English.
