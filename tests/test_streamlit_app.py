@@ -90,3 +90,23 @@ def test_deletes_conversations(monkeypatch) -> None:
     assert not page.chat_message
     assert page.query_params["thread"] not in (first, second)
     assert "Conversations" not in [heading.value for heading in page.sidebar.subheader]
+
+
+def test_renames_and_offers_a_download(monkeypatch) -> None:
+    page = start(monkeypatch, ScriptedLLM(routes=[to("direct", "Hello!")]))
+    page.chat_input[0].set_value("hi there").run()
+    thread_id = page.query_params["thread"]
+    assert page.text_input(key=f"title-{thread_id}").value == "hi there"
+
+    page.text_input(key=f"title-{thread_id}").set_value("Greetings")
+    page.button(key=f"FormSubmitter:rename-{thread_id}-Rename").click().run()
+    assert not page.exception
+    assert page.button(key=f"open-{thread_id}").label == "Greetings"
+
+    page.text_input(key=f"title-{thread_id}").set_value("")
+    page.button(key=f"FormSubmitter:rename-{thread_id}-Rename").click().run()
+    assert page.button(key=f"open-{thread_id}").label == "hi there"
+    assert page.text_input(key=f"title-{thread_id}").value == "hi there"  # the box shows it too
+
+    download = page.get("download_button")
+    assert len(download) == 1

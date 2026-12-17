@@ -1,6 +1,6 @@
 """State shared by every node in the graph."""
 
-from typing import Annotated, TypedDict
+from typing import Annotated, NotRequired, TypedDict
 
 from langchain_core.messages import AnyMessage
 from langgraph.graph.message import add_messages
@@ -13,3 +13,4 @@ class ChatState(TypedDict):
     messages: Annotated[list[AnyMessage], add_messages]
     agent: str  # who answers this turn, chosen by the router
     route_reason: str
+    title: NotRequired[str]  # set when the user renames the conversation

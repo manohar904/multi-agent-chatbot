@@ -10,9 +10,13 @@ from app.chat import (
     ToolFinished,
     ToolStarted,
     ToolUse,
+    conversation_title,
     delete_conversation,
+    export_file_name,
+    export_markdown,
     list_conversations,
     load_turns,
+    rename_conversation,
     stream_reply,
 )
 from app.config import Settings
@@ -90,9 +94,9 @@ def test_lists_conversations_by_latest_use(backend: str, tmp_path, monkeypatch) 
         list(stream_reply(graph, text, thread_id))
     shortened = "long long long long long long long lo..."
     assert list_conversations(graph) == [
-        Conversation("a", "first question"),
-        Conversation("c", "third"),
-        Conversation("b", shortened),
+        Conversation("a", "first question", "first question"),
+        Conversation("c", "third", "third"),
+        Conversation("b", shortened, ("long " * 20).strip()),
     ]
     monkeypatch.setattr("app.chat.MAX_CONVERSATIONS", 2)
     assert [c.thread_id for c in list_conversations(graph)] == ["a", "c"]
@@ -108,8 +112,73 @@ def test_deleting_removes_one_conversation_and_its_documents(backend: str, tmp_p
         store.add(thread_id, "a.txt", b"rent")
         store.add(thread_id, "b.txt", b"rent")
     delete_conversation(graph, "gone")
-    assert list_conversations(graph) == [Conversation("kept", "kept")]
+    assert list_conversations(graph) == [Conversation("kept", "kept", "kept")]
     assert load_turns(graph, "gone") == []
     assert store.search("gone", "rent") == []
     assert len(load_turns(graph, "kept")) == 1
     assert len(store.search("kept", "rent")) == 2
+
+
+@pytest.mark.parametrize("backend", ["memory", "sqlite"])
+def test_renaming_keeps_the_title_until_the_conversation_is_deleted(backend: str, tmp_path) -> None:
+    checkpointer = get_checkpointer(Settings(memory_backend=backend, sqlite_path=tmp_path / "c.db"))
+    graph = build_graph(ScriptedLLM(routes=[to("direct", "Ok")] * 3), checkpointer)
+    list(stream_reply(graph, "plan a trip", "t"))
+
+    rename_conversation(graph, "t", "  Hampi   trip  ")
+    assert conversation_title(graph, "t") == "Hampi trip"
+    list(stream_reply(graph, "and food?", "t"))  # the conversation goes on
+    assert list_conversations(graph)[0].title == "Hampi trip"
+    assert len(load_turns(graph, "t")) == 2
+
+    rename_conversation(graph, "t", "")
+    assert conversation_title(graph, "t") == "plan a trip"  # back to the first question
+
+    rename_conversation(graph, "t", "x" * 300)
+    assert len(conversation_title(graph, "t")) == 100
+    delete_conversation(graph, "t")
+    list(stream_reply(graph, "new start", "t"))
+    assert conversation_title(graph, "t") == "new start"
+
+
+def test_renaming_needs_a_conversation() -> None:
+    graph = build_graph(ScriptedLLM(), MemorySaver())
+    with pytest.raises(ValueError, match="no conversation nope"):
+        rename_conversation(graph, "nope", "Title")
+    assert conversation_title(graph, "nope") == ""
+
+
+def test_export_has_each_question_answer_and_tool() -> None:
+    llm = ScriptedLLM(
+        routes=[to("math"), to("direct", "Hello!"), to("writing")],
+        replies=[tool_call("calculate", expression="6*7"), AIMessage("It is **42**."), TimeoutError()],
+    )
+    graph = build_graph(llm, MemorySaver())
+    list(stream_reply(graph, "6 times 7?", "t"))
+    list(stream_reply(graph, "tell me something nice", "t"))
+    with pytest.raises(LLMUnavailableError):
+        list(stream_reply(graph, "write a poem", "t"))
+    rename_conversation(graph, "t", "Sums")
+
+    text = export_markdown(graph, "t")
+    assert text.startswith("# Sums\n\nConversation t, exported on ")
+    turns = text.split("\n---\n")[1:]
+    assert turns[0] == (
+        "\n**You:**\n\n6 times 7?\n\n**Assistant (math agent):**\n\n_Tools used: calculate_\n\nIt is **42**.\n"
+    )
+    assert turns[1] == "\n**You:**\n\ntell me something nice\n\n**Assistant:**\n\nHello!\n"
+    assert "write a poem" in turns[2]
+    assert "_Not answered: an error cut the reply short._" in turns[2]
+
+
+@pytest.mark.parametrize(
+    ("title", "name"),
+    [
+        ("Trip to Hampi!", "trip-to-hampi-t1.md"),
+        ("../../etc/passwd", "etc-passwd-t1.md"),
+        ("日本", "conversation-t1.md"),
+        ("word " * 20, "word-word-word-word-word-word-word-word-t1.md"),
+    ],
+)
+def test_export_file_names_are_safe(title: str, name: str) -> None:
+    assert export_file_name(title, "t1") == name

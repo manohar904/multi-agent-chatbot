@@ -3,19 +3,23 @@
 User interfaces use this module, so they don't depend on LangGraph's stream format.
 """
 
+import re
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
+from datetime import date
 
 from langchain_core.messages import AIMessage, AnyMessage, HumanMessage, ToolMessage
 from langgraph.graph.state import CompiledStateGraph
 
 from app.agents.registry import AGENTS
+from app.agents.router import DIRECT
 from app.documents.store import get_document_store
 from app.history import is_answered, split_turns
 from app.memory import recent_thread_ids
 
 MAX_CONVERSATIONS = 20  # how many past conversations to list
-MAX_TITLE_CHARS = 40
+MAX_TITLE_CHARS = 40  # in lists
+MAX_SAVED_TITLE_CHARS = 100  # for titles the user chooses
 
 
 @dataclass(frozen=True)
@@ -80,10 +84,11 @@ class Turn:
 
 @dataclass(frozen=True)
 class Conversation:
-    """A stored conversation. The title is its first question, shortened."""
+    """A stored conversation. The title is the one the user chose, or else the first question."""
 
     thread_id: str
-    title: str
+    title: str  # shortened for lists
+    full_title: str
 
 
 def thread_config(thread_id: str) -> dict:
@@ -142,9 +147,51 @@ def list_conversations(graph: CompiledStateGraph) -> list[Conversation]:
     """Return the stored conversations, most recently used first."""
     found = []
     for thread_id in recent_thread_ids(graph.checkpointer, MAX_CONVERSATIONS):
-        if turns := load_turns(graph, thread_id):
-            found.append(Conversation(thread_id, _shorten(turns[0].question)))
+        if title := conversation_title(graph, thread_id):
+            found.append(Conversation(thread_id, _shorten(title, MAX_TITLE_CHARS), title))
     return found
+
+
+def conversation_title(graph: CompiledStateGraph, thread_id: str) -> str:
+    """Return the title the user chose, or else the first question. Empty if there is no conversation."""
+    state = graph.get_state(thread_config(thread_id)).values
+    turns = split_turns(state.get("messages", []))
+    if not turns:
+        return ""
+    return state.get("title") or _shorten(turns[0][0].text, MAX_SAVED_TITLE_CHARS)
+
+
+def rename_conversation(graph: CompiledStateGraph, thread_id: str, title: str) -> None:
+    """Give a conversation a title. An empty one brings back the first question as the title.
+
+    Raises ValueError if there is no such conversation.
+    """
+    if not conversation_title(graph, thread_id):
+        raise ValueError(f"There is no conversation {thread_id}.")
+    # Saved in the conversation's own state, so deleting the conversation deletes the title too.
+    graph.update_state(thread_config(thread_id), {"title": _shorten(title, MAX_SAVED_TITLE_CHARS)})
+
+
+def export_markdown(graph: CompiledStateGraph, thread_id: str) -> str:
+    """Return a conversation as a Markdown document: each question and its answer."""
+    lines = [
+        f"# {conversation_title(graph, thread_id) or 'Empty conversation'}",
+        "",
+        f"Conversation {thread_id}, exported on {date.today().isoformat()}.",
+    ]
+    for turn in load_turns(graph, thread_id):
+        lines += ["", "---", "", "**You:**", "", turn.question.strip(), "", f"**{_speaker(turn)}:**", ""]
+        if turn.tools:
+            used = ", ".join(dict.fromkeys(use.name for use in turn.tools))  # each tool once, in order
+            lines += [f"_Tools used: {used}_", ""]
+        lines.append("_Not answered: an error cut the reply short._" if turn.answer is None else turn.answer.strip())
+    return "\n".join(lines) + "\n"
+
+
+def export_file_name(title: str, thread_id: str) -> str:
+    """Return a safe file name for an exported conversation, such as trip-to-hampi-1a2b3c4d.md."""
+    words = re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")[:MAX_TITLE_CHARS].rstrip("-")
+    return f"{words}-{thread_id}.md" if words else f"conversation-{thread_id}.md"
 
 
 def delete_conversation(graph: CompiledStateGraph, thread_id: str) -> None:
@@ -154,9 +201,15 @@ def delete_conversation(graph: CompiledStateGraph, thread_id: str) -> None:
     graph.checkpointer.delete_thread(thread_id)
 
 
-def _shorten(text: str) -> str:
+def _shorten(text: str, limit: int) -> str:
     text = " ".join(text.split())
-    return text if len(text) <= MAX_TITLE_CHARS else text[: MAX_TITLE_CHARS - 3].rstrip() + "..."
+    return text if len(text) <= limit else text[: limit - 3].rstrip() + "..."
+
+
+def _speaker(turn: Turn) -> str:
+    if turn.agent in (None, DIRECT):
+        return "Assistant"
+    return f"Assistant ({turn.agent} agent)"
 
 
 def _to_turn(messages: list[AnyMessage]) -> Turn:

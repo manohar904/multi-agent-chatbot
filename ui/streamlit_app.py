@@ -3,6 +3,7 @@
 import re
 import sys
 import uuid
+from functools import partial
 from pathlib import Path
 
 import streamlit as st
@@ -14,6 +15,7 @@ from pydantic import ValidationError
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from app.chat import (
+    MAX_SAVED_TITLE_CHARS,
     AnswerReplaced,
     Conversation,
     Routed,
@@ -22,8 +24,11 @@ from app.chat import (
     ToolStarted,
     ToolUse,
     delete_conversation,
+    export_file_name,
+    export_markdown,
     list_conversations,
     load_turns,
+    rename_conversation,
     stream_reply,
 )
 from app.config import get_settings
@@ -148,8 +153,42 @@ def remove_conversation(graph: CompiledStateGraph, thread_id: str) -> None:
         del st.query_params["thread"]
 
 
+def save_title(graph: CompiledStateGraph, thread_id: str) -> None:
+    """Rename a conversation to the title typed in its menu."""
+    key = f"title-{thread_id}"
+    rename_conversation(graph, thread_id, st.session_state[key])
+    # An empty title brings back the first question, so show that in the box.
+    st.session_state[key] = next(c.full_title for c in list_conversations(graph) if c.thread_id == thread_id)
+
+
+def show_conversation_menu(graph: CompiledStateGraph, conversation: Conversation) -> None:
+    """Rename, download or delete one conversation."""
+    thread_id = conversation.thread_id
+    with st.form(key=f"rename-{thread_id}", border=False):
+        st.text_input("Title", value=conversation.full_title, max_chars=MAX_SAVED_TITLE_CHARS, key=f"title-{thread_id}")
+        st.form_submit_button("Rename", on_click=save_title, args=(graph, thread_id))
+    st.download_button(
+        "Download as Markdown",
+        data=partial(export_markdown, graph, thread_id),  # built only when clicked
+        file_name=export_file_name(conversation.full_title, thread_id),
+        mime="text/markdown",
+        icon=":material/download:",
+        key=f"export-{thread_id}",
+        on_click="ignore",
+    )
+    st.divider()
+    st.write("Delete this conversation and its documents? This can't be undone.")
+    st.button(
+        "Delete",
+        key=f"delete-conversation-{thread_id}",
+        type="primary",
+        on_click=remove_conversation,
+        args=(graph, thread_id),
+    )
+
+
 def show_conversations(graph: CompiledStateGraph, conversations: list[Conversation], thread_id: str) -> None:
-    """List past conversations, to reopen or delete. The open one has a border."""
+    """List past conversations, to reopen, rename, download or delete. The open one has a border."""
     if not conversations:
         return
     st.subheader("Conversations")
@@ -164,23 +203,16 @@ def show_conversations(graph: CompiledStateGraph, conversations: list[Conversati
         )
         # With its own state, an open popover closes when its conversation is deleted. Otherwise
         # the browser would reuse it for the next one, and a double-click would delete both.
-        confirm = menu.popover(
+        options = menu.popover(
             "",
-            icon=":material/delete:",
+            icon=":material/more_vert:",
             type="tertiary",
-            help="Delete",
-            key=f"confirm-{conversation.thread_id}",
+            help="Rename, download or delete",
+            key=f"menu-{conversation.thread_id}",
             on_change="rerun",
         )
-        with confirm:
-            st.write("Delete this conversation and its documents? This can't be undone.")
-            st.button(
-                "Delete",
-                key=f"delete-conversation-{conversation.thread_id}",
-                type="primary",
-                on_click=remove_conversation,
-                args=(graph, conversation.thread_id),
-            )
+        with options:
+            show_conversation_menu(graph, conversation)
 
 
 def current_thread_id() -> str:

@@ -96,3 +96,38 @@ def test_list_open_and_delete_conversations(monkeypatch, capsys) -> None:
 def test_wrong_conversation_commands_are_explained(monkeypatch, capsys, command: str, message: str) -> None:
     chat(monkeypatch, ScriptedLLM(), command)
     assert message in capsys.readouterr().out
+
+
+def test_rename_and_export(monkeypatch, capsys, tmp_path: Path) -> None:
+    monkeypatch.setattr(cli, "new_thread_id", lambda: "first")
+    monkeypatch.chdir(tmp_path)
+    llm = ScriptedLLM(routes=[to("direct", "Hello!")])
+    chat(
+        monkeypatch,
+        llm,
+        "/rename Early",
+        "/export",
+        "hi",
+        "/rename  Greetings ",
+        "/list",
+        "/export",
+        "/export notes.md",
+    )
+    output = capsys.readouterr().out
+    assert "Error: ask something first." in output
+    assert "Error: there is nothing to export yet." in output
+    assert "Renamed to: Greetings" in output
+    assert "* first  Greetings" in output
+    for file in (tmp_path / "greetings-first.md", tmp_path / "notes.md"):
+        assert f"Saved to {file}" in output
+        assert file.read_text(encoding="utf-8").startswith("# Greetings\n")
+
+
+def test_export_reports_a_bad_path(monkeypatch, capsys, tmp_path: Path) -> None:
+    chat(monkeypatch, ScriptedLLM(routes=[to("direct", "Hello!")]), "hi", f"/export {tmp_path / 'missing' / 'a.md'}")
+    assert "Error: could not save" in capsys.readouterr().out
+
+
+def test_rename_needs_a_title(monkeypatch, capsys) -> None:
+    chat(monkeypatch, ScriptedLLM(), "/rename")
+    assert "Usage: /rename <new title>" in capsys.readouterr().out

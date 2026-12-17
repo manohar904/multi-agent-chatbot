@@ -11,7 +11,7 @@ A chatbot built with Python and LangGraph. A router agent reads each message and
 - **Routing with structured output:** the router returns a Pydantic object, so it can only choose an agent that exists. It answers small talk itself, and common greetings need no model call.
 - **Tool calling:** web search (free, with Tavily as an optional backup), a safe calculator and list statistics. Tool errors go back to the model, so it can correct its input.
 - **Questions about your files:** upload PDF, Word, text or Markdown files and ask about them. Answers cite the file, and the page for PDFs. Search combines meaning and keywords, and its index stays on your computer.
-- **Conversation memory:** each conversation has a thread ID and is kept in memory or in SQLite. Both interfaces list the 20 most recent ones, so you can reopen or delete them. Deleting a conversation also deletes its uploaded documents.
+- **Conversation memory:** each conversation has a thread ID and is kept in memory or in SQLite. Both interfaces list the 20 most recent ones, so you can reopen, rename, download as Markdown or delete them. Deleting a conversation also deletes its uploaded documents.
 - **Five model providers:** Gemini, Ollama, Anthropic, OpenAI and Azure OpenAI, chosen in `.env`.
 - **Two interfaces:** a Streamlit web chat with streaming replies, and a command-line chat.
 - **Backup model:** it takes over when the main model fails, and races it when routing is slow. It can come from another provider, in case the whole main one is down.
@@ -78,7 +78,7 @@ uv run streamlit run ui/streamlit_app.py    # web chat, at http://localhost:8501
 uv run cli.py                               # command line
 ```
 
-On the command line, these manage your conversations. The web chat has them in the sidebar.
+On the command line, these manage your conversations. In the web chat, use the sidebar: the ⋮ menu next to a conversation renames it, downloads it or deletes it.
 
 | Command | Purpose |
 |---|---|
@@ -86,6 +86,8 @@ On the command line, these manage your conversations. The web chat has them in t
 | `/list` | List recent conversations with their IDs |
 | `/open <ID>` | Continue a conversation |
 | `/delete <ID>` | Delete a conversation and its documents, after asking |
+| `/rename <title>` | Rename this conversation. Its first question is the title until then |
+| `/export [file]` | Save this conversation as a Markdown file, named after its title unless you give a name |
 
 Try these in order:
 

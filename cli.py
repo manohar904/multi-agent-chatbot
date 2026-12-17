@@ -11,7 +11,15 @@ from langgraph.errors import GraphRecursionError
 from langgraph.graph.state import CompiledStateGraph
 from pydantic import ValidationError
 
-from app.chat import delete_conversation, list_conversations, thread_config
+from app.chat import (
+    conversation_title,
+    delete_conversation,
+    export_file_name,
+    export_markdown,
+    list_conversations,
+    rename_conversation,
+    thread_config,
+)
 from app.config import get_settings
 from app.documents.reader import DocumentError
 from app.documents.store import get_document_store
@@ -31,6 +39,8 @@ REMOVE_COMMAND = "/remove"
 LIST_COMMAND = "/list"
 OPEN_COMMAND = "/open"
 DELETE_COMMAND = "/delete"
+RENAME_COMMAND = "/rename"
+EXPORT_COMMAND = "/export"
 
 
 def new_thread_id() -> str:
@@ -91,7 +101,11 @@ def run_conversation_command(graph: CompiledStateGraph, text: str, thread_id: st
     """
     command, _, chosen = text.partition(" ")
     command, chosen = command.lower(), chosen.strip()
-    if command == NEW_COMMAND and not chosen:
+    if command == RENAME_COMMAND:
+        rename(graph, chosen, thread_id)
+    elif command == EXPORT_COMMAND:
+        export(graph, chosen.strip('"'), thread_id)
+    elif command == NEW_COMMAND and not chosen:
         thread_id = new_thread_id()
         print(f"Conversation {thread_id}\n")
     elif command == LIST_COMMAND and not chosen:
@@ -119,6 +133,32 @@ def run_conversation_command(graph: CompiledStateGraph, text: str, thread_id: st
     else:
         return None
     return thread_id
+
+
+def rename(graph: CompiledStateGraph, title: str, thread_id: str) -> None:
+    """Rename this conversation."""
+    if not title:
+        print(f"Usage: {RENAME_COMMAND} <new title>\n")
+    elif not conversation_title(graph, thread_id):
+        print("Error: ask something first. An empty conversation isn't saved.\n")
+    else:
+        rename_conversation(graph, thread_id, title)
+        print(f"Renamed to: {conversation_title(graph, thread_id)}\n")
+
+
+def export(graph: CompiledStateGraph, path: str, thread_id: str) -> None:
+    """Save this conversation as a Markdown file."""
+    title = conversation_title(graph, thread_id)
+    if not title:
+        print("Error: there is nothing to export yet.\n")
+        return
+    file = Path(path).expanduser() if path else Path(export_file_name(title, thread_id))
+    try:
+        file.write_text(export_markdown(graph, thread_id), encoding="utf-8")
+    except OSError as exc:
+        print(f"Error: could not save {file}: {exc.strerror or exc}\n")
+    else:
+        print(f"Saved to {file.resolve()}\n")
 
 
 def count_turns(graph: CompiledStateGraph, thread_id: str) -> int:
@@ -153,6 +193,7 @@ def main() -> int:
 
     print(f"Chatting with {settings.llm_provider}. Type 'exit' to quit.")
     print(f"Conversations: {NEW_COMMAND}, {LIST_COMMAND}, {OPEN_COMMAND} <ID>, {DELETE_COMMAND} <ID>")
+    print(f"This conversation: {RENAME_COMMAND} <title>, {EXPORT_COMMAND} [file]")
     print(f"Documents: {UPLOAD_COMMAND} <file>, {FILES_COMMAND}, {REMOVE_COMMAND} <file>")
     print(f"Conversation {thread_id}. Earlier messages: {count_turns(graph, thread_id)}\n")
     while True:
