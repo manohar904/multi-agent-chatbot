@@ -18,8 +18,12 @@ from app.llm import LLMConfigError, LLMUnavailableError, get_backup_llm, get_llm
 from tests.conftest import ScriptedLLM, to, tool_call
 
 ALL_KEYS = {
-    "google_api_key": "x", "anthropic_api_key": "x", "openai_api_key": "x", "azure_openai_api_key": "x",
-    "azure_openai_endpoint": "https://x.openai.azure.com", "azure_openai_deployment": "d",
+    "google_api_key": "x",
+    "anthropic_api_key": "x",
+    "openai_api_key": "x",
+    "azure_openai_api_key": "x",
+    "azure_openai_endpoint": "https://x.openai.azure.com",
+    "azure_openai_deployment": "d",
     "azure_openai_api_version": "v",
 }
 
@@ -124,9 +128,7 @@ def test_another_providers_backup_uses_its_default_model() -> None:
     assert get_backup_llm(off) is None
 
 
-@pytest.mark.parametrize(
-    ("provider", "missing"), [("openai", "LLM_BACKUP_MODEL"), ("anthropic", "ANTHROPIC_API_KEY")]
-)
+@pytest.mark.parametrize(("provider", "missing"), [("openai", "LLM_BACKUP_MODEL"), ("anthropic", "ANTHROPIC_API_KEY")])
 def test_missing_backup_settings_are_named(provider: str, missing: str) -> None:
     with pytest.raises(LLMConfigError, match=missing):
         get_backup_llm(Settings(google_api_key="x", llm_backup_provider=provider))

@@ -9,7 +9,7 @@ from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, AIMessageChunk, BaseMessage
 from langchain_core.outputs import ChatGeneration, ChatGenerationChunk, ChatResult
 from langchain_core.runnables import RunnableLambda
-from pydantic import PrivateAttr
+from pydantic import Field, PrivateAttr
 
 from app.agents.router import RouteDecision
 from app.config import Settings, get_settings
@@ -49,8 +49,8 @@ class ScriptedLLM(BaseChatModel):
     An Exception in either list is raised instead of returned.
     """
 
-    routes: list = []
-    replies: list = []
+    routes: list = Field(default_factory=list)
+    replies: list = Field(default_factory=list)
     _router_inputs: list = PrivateAttr(default_factory=list)
     _agent_inputs: list = PrivateAttr(default_factory=list)
 

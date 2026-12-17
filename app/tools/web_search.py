@@ -88,22 +88,25 @@ def _search_tavily(query: str) -> list[dict[str, str]]:
     except (httpx.HTTPError, ValueError, KeyError) as exc:
         logger.warning("Tavily search failed: %s.", type(exc).__name__)
         return []
-    return [
-        {"title": r["title"], "href": r["url"], "body": r["content"][:MAX_SNIPPET_CHARS]} for r in results
-    ]
+    return [{"title": r["title"], "href": r["url"], "body": r["content"][:MAX_SNIPPET_CHARS]} for r in results]
 
 
 def _search_wikipedia(query: str) -> list[dict[str, str]]:
     params = {
-        "action": "query", "format": "json", "formatversion": 2,
-        "generator": "search", "gsrsearch": query, "gsrlimit": 3,
-        "prop": "extracts|info", "inprop": "url",
-        "exintro": 1, "explaintext": 1, "exchars": 1000,
+        "action": "query",
+        "format": "json",
+        "formatversion": 2,
+        "generator": "search",
+        "gsrsearch": query,
+        "gsrlimit": 3,
+        "prop": "extracts|info",
+        "inprop": "url",
+        "exintro": 1,
+        "explaintext": 1,
+        "exchars": 1000,
     }
     try:
-        response = httpx.get(
-            WIKIPEDIA_API, params=params, headers={"User-Agent": USER_AGENT}, timeout=TIMEOUT_SECONDS
-        )
+        response = httpx.get(WIKIPEDIA_API, params=params, headers={"User-Agent": USER_AGENT}, timeout=TIMEOUT_SECONDS)
         response.raise_for_status()
         pages = response.json().get("query", {}).get("pages", [])
     except (httpx.HTTPError, ValueError) as exc:

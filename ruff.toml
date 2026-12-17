@@ -1,0 +1,14 @@
+# Lint and format settings, checked in GitHub Actions:
+#   uv run ruff check .
+#   uv run ruff format --check .
+line-length = 120
+target-version = "py311"
+extend-exclude = [".venv", "data"]
+
+[lint]
+# Ruff's defaults, plus style errors, import order, newer syntax and likely bugs.
+extend-select = ["E", "I", "UP", "B"]
+
+[lint.per-file-ignores]
+# The stop-word list reads better as one string than as 47 quoted words.
+"app/sources.py" = ["SIM905"]

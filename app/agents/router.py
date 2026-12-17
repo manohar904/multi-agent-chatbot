@@ -24,9 +24,7 @@ class RouteDecision(BaseModel):
 
     reason: str = Field(description="One short sentence explaining the choice.")
     agent: Route = Field(description="Who should answer the latest message.")
-    reply: str = Field(
-        description=f"Your reply to the user if agent is '{DIRECT}', otherwise an empty string."
-    )
+    reply: str = Field(description=f"Your reply to the user if agent is '{DIRECT}', otherwise an empty string.")
 
 
 def _build_prompt() -> str:

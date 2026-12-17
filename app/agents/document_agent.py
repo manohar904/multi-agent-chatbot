@@ -5,8 +5,7 @@ from app.tools.documents import read_document, search_documents
 
 document_agent = Agent(
     name="documents",
-    description="Questions about, or summaries of, files the user has uploaded, such as "
-    "contracts, reports and notes.",
+    description="Questions about, or summaries of, files the user has uploaded, such as contracts, reports and notes.",
     system_prompt="""You answer questions about the user's uploaded documents.
 For a summary, overview or list of everything, always use read_document, because a search
 returns only fragments. For a specific question, use search_documents.

@@ -20,7 +20,7 @@ def first_answer(main: Callable[[], T], backup: Callable[[], T], wait_seconds: f
         def work() -> None:
             try:
                 outcomes.put((call(), None))
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - passed on to the caller, which re-raises it
                 outcomes.put((None, exc))
 
         Thread(target=work, daemon=True).start()  # daemon: the losing call can't block exit

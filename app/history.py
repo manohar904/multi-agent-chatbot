@@ -44,9 +44,7 @@ def is_answered(turn: list[AnyMessage]) -> bool:
     return isinstance(last, AIMessage) and not last.tool_calls and bool(last.text.strip())
 
 
-def tool_rounds_as_text(
-    messages: Sequence[AnyMessage], convert: Callable[[AIMessage], bool]
-) -> list[AnyMessage]:
+def tool_rounds_as_text(messages: Sequence[AnyMessage], convert: Callable[[AIMessage], bool]) -> list[AnyMessage]:
     """Replace the tool calls of the chosen messages, and their results, with plain text."""
     calls = {
         call["id"]: call
@@ -58,9 +56,7 @@ def tool_rounds_as_text(
     for message in messages:
         if isinstance(message, ToolMessage) and message.tool_call_id in calls:
             call = calls[message.tool_call_id]
-            view.append(
-                HumanMessage(f"[Result of the tool {call['name']} with {call['args']}]\n{message.text}")
-            )
+            view.append(HumanMessage(f"[Result of the tool {call['name']} with {call['args']}]\n{message.text}"))
         elif not (isinstance(message, AIMessage) and any(c["id"] in calls for c in message.tool_calls)):
             view.append(message)
     return view

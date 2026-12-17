@@ -13,7 +13,7 @@ from pydantic import ValidationError
 # Streamlit only puts ui/ on the import path, so add the project folder.
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from app.chat import (  # noqa: E402
+from app.chat import (
     AnswerReplaced,
     Conversation,
     Routed,
@@ -26,13 +26,13 @@ from app.chat import (  # noqa: E402
     load_turns,
     stream_reply,
 )
-from app.config import get_settings  # noqa: E402
-from app.documents.reader import SUPPORTED_TYPES, DocumentError  # noqa: E402
-from app.documents.store import get_document_store  # noqa: E402
-from app.graph import build_graph  # noqa: E402
-from app.llm import LLMConfigError, LLMUnavailableError, get_backup_llm, get_llm  # noqa: E402
-from app.logs import configure_logging  # noqa: E402
-from app.memory import get_checkpointer  # noqa: E402
+from app.config import get_settings
+from app.documents.reader import SUPPORTED_TYPES, DocumentError
+from app.documents.store import get_document_store
+from app.graph import build_graph
+from app.llm import LLMConfigError, LLMUnavailableError, get_backup_llm, get_llm
+from app.logs import configure_logging
+from app.memory import get_checkpointer
 
 _CODE_OR_SPECIAL = re.compile(r"(```.*?(?:```|\Z)|`[^`\n]*`)|(\$)|(!\[)", re.DOTALL)
 
@@ -148,9 +148,7 @@ def remove_conversation(graph: CompiledStateGraph, thread_id: str) -> None:
         del st.query_params["thread"]
 
 
-def show_conversations(
-    graph: CompiledStateGraph, conversations: list[Conversation], thread_id: str
-) -> None:
+def show_conversations(graph: CompiledStateGraph, conversations: list[Conversation], thread_id: str) -> None:
     """List past conversations, to reopen or delete. The open one has a border."""
     if not conversations:
         return

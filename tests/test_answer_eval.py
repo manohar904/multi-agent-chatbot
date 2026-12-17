@@ -36,7 +36,10 @@ def test_every_kind_of_problem_is_reported() -> None:
     search = used("web_search", artifact=[{"title": "", "href": "https://x", "body": ""}])
     problems = check(CASE, "research", turn("No idea", failed_tool, search))
     assert problems == [
-        "missing: 12597", "wrong agent: research", "calculate was not used successfully", "no source link",
+        "missing: 12597",
+        "wrong agent: research",
+        "calculate was not used successfully",
+        "no source link",
     ]
 
 
@@ -66,9 +69,7 @@ def test_sample_files_stay_out_of_the_users_documents(monkeypatch, tmp_path, cap
         question="rent?", agent="documents", must_match=["100"], tool="search_documents",
         files=["supply_agreement.pdf"],
     )  # fmt: skip
-    llm = ScriptedLLM(
-        routes=[to("documents")], replies=[tool_call("search_documents", query="rent"), AIMessage("100")]
-    )
+    llm = ScriptedLLM(routes=[to("documents")], replies=[tool_call("search_documents", query="rent"), AIMessage("100")])
     monkeypatch.setattr(answers, "read_cases", lambda path, case_type: [case])
     monkeypatch.setattr(answers, "get_llm", lambda settings: llm)
     monkeypatch.setattr(answers, "get_backup_llm", lambda settings: None)

@@ -59,9 +59,7 @@ class Result:
     seconds: float | None  # None if the provider never answered
 
 
-def check(
-    case: Case, agent: str, turn: Sequence[AnyMessage], current: Mapping[str, str] | None = None
-) -> list[str]:
+def check(case: Case, agent: str, turn: Sequence[AnyMessage], current: Mapping[str, str] | None = None) -> list[str]:
     """Return what is wrong with an answer. `current` holds the official current versions."""
     answer = turn[-1].text
     plain = re.sub(r"(?<=\d),(?=\d)", "", answer)  # 12,597 -> 12597

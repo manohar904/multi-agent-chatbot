@@ -1,0 +1,17 @@
+# Start with: docker compose up --build
+services:
+  chatbot:
+    build: .
+    env_file: .env
+    environment:
+      # Kept in the volume below, so conversations survive restarts. .env can't change this.
+      MEMORY_BACKEND: sqlite
+    ports:
+      # Only this computer, because the app has no login. Set PORT to use another port.
+      - "127.0.0.1:${PORT:-8501}:8501"
+    volumes:
+      - chatbot-data:/app/data
+    restart: unless-stopped
+
+volumes:
+  chatbot-data:

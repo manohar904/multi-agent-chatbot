@@ -22,9 +22,8 @@ MAX_VALUES = 10_000
 
 def _power(base: Number, exponent: Number) -> Number:
     """Check the size first: 9**9**9 would otherwise hang the app."""
-    if isinstance(base, int) and isinstance(exponent, int):
-        if base.bit_length() * abs(exponent) > MAX_RESULT_BITS:
-            raise ValueError("the result of this power is too large")
+    if isinstance(base, int) and isinstance(exponent, int) and base.bit_length() * abs(exponent) > MAX_RESULT_BITS:
+        raise ValueError("the result of this power is too large")
     return base**exponent
 
 
@@ -46,11 +45,23 @@ _BINARY: dict[type[ast.operator], Callable] = {
 _UNARY: dict[type[ast.unaryop], Callable] = {ast.UAdd: operator.pos, ast.USub: operator.neg}
 _CONSTANTS = {"pi": math.pi, "e": math.e}
 _FUNCTIONS: dict[str, Callable] = {
-    "abs": abs, "round": round, "min": min, "max": max,
-    "floor": math.floor, "ceil": math.ceil, "sqrt": math.sqrt, "exp": math.exp,
-    "log": math.log, "log2": math.log2, "log10": math.log10, "factorial": _factorial,
-    "sin": math.sin, "cos": math.cos, "tan": math.tan,
-    "radians": math.radians, "degrees": math.degrees,
+    "abs": abs,
+    "round": round,
+    "min": min,
+    "max": max,
+    "floor": math.floor,
+    "ceil": math.ceil,
+    "sqrt": math.sqrt,
+    "exp": math.exp,
+    "log": math.log,
+    "log2": math.log2,
+    "log10": math.log10,
+    "factorial": _factorial,
+    "sin": math.sin,
+    "cos": math.cos,
+    "tan": math.tan,
+    "radians": math.radians,
+    "degrees": math.degrees,
 }
 
 

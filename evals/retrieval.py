@@ -68,8 +68,7 @@ def evaluate(store: DocumentStore, cases: Sequence[Case]) -> list[Score]:
         "Hybrid (used by the app)": lambda q: store.search(THREAD, q, LIMIT),
     }
     return [
-        Score(name, [rank_of_answer(case, search(case.question)) for case in cases])
-        for name, search in methods.items()
+        Score(name, [rank_of_answer(case, search(case.question)) for case in cases]) for name, search in methods.items()
     ]
 
 
@@ -79,8 +78,10 @@ def build_report(scores: Sequence[Score], cases: Sequence[Case], chunk_count: in
     lines = [
         "# Retrieval evaluation",
         "",
-        f"{total} questions about {len(list(FILES.iterdir()))} documents ({chunk_count} chunks). "
-        f"Date: {date.today().isoformat()}.",
+        (
+            f"{total} questions about {len(list(FILES.iterdir()))} documents ({chunk_count} chunks). "
+            f"Date: {date.today().isoformat()}."
+        ),
         "",
         f"| Search method | Right passage first | In the top 3 | In the top {LIMIT} | Mean reciprocal rank |",
         "|---|---|---|---|---|",

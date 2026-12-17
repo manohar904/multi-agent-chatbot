@@ -27,14 +27,16 @@ USE = ToolUse("calculate", {"expression": "6*7"}, "42", is_error=False)
 
 
 def test_streams_events_in_order_and_reloads_the_turn() -> None:
-    llm = ScriptedLLM(
-        routes=[to("math")], replies=[tool_call("calculate", expression="6*7"), AIMessage("It is 42")]
-    )
+    llm = ScriptedLLM(routes=[to("math")], replies=[tool_call("calculate", expression="6*7"), AIMessage("It is 42")])
     graph = build_graph(llm, MemorySaver())
     events = list(stream_reply(graph, "6 times 7", "t"))
     assert events == [
-        Routed("math", "test"), ToolStarted("calculate"), ToolFinished(USE),
-        Token("It "), Token("is "), Token("42 "),
+        Routed("math", "test"),
+        ToolStarted("calculate"),
+        ToolFinished(USE),
+        Token("It "),
+        Token("is "),
+        Token("42 "),
     ]
     [turn] = load_turns(graph, "t")
     assert (turn.question, turn.agent, turn.tools, turn.answer) == ("6 times 7", "math", [USE], "It is 42 ")
@@ -88,7 +90,9 @@ def test_lists_conversations_by_latest_use(backend: str, tmp_path, monkeypatch) 
         list(stream_reply(graph, text, thread_id))
     shortened = "long long long long long long long lo..."
     assert list_conversations(graph) == [
-        Conversation("a", "first question"), Conversation("c", "third"), Conversation("b", shortened),
+        Conversation("a", "first question"),
+        Conversation("c", "third"),
+        Conversation("b", shortened),
     ]
     monkeypatch.setattr("app.chat.MAX_CONVERSATIONS", 2)
     assert [c.thread_id for c in list_conversations(graph)] == ["a", "c"]

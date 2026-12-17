@@ -95,6 +95,18 @@ Try these in order:
 4. `What is the latest stable version of Python?`
 5. `Plan a 2-day trip to Hampi from Bengaluru`
 
+## Run with Docker
+
+Instead of installing Python, you can run the web chat with [Docker](https://docs.docker.com/get-docker/). Create `.env` as in Setup, then:
+
+```bash
+docker compose up --build
+```
+
+Open http://localhost:8501. The port is only open to your own computer, because the app has no login. If 8501 is in use, start it with `PORT=8502` set. Conversations and uploaded documents are kept in the `chatbot-data` volume, so they survive restarts. `docker compose down -v` deletes them.
+
+For the command line, run `docker compose run --rm chatbot python cli.py`. To use Ollama on your computer, set `OLLAMA_BASE_URL=http://host.docker.internal:11434`, because `localhost` inside the container is the container itself.
+
 ## Ask about your files
 
 In the web chat, add files in the sidebar. On the command line, use:
@@ -159,9 +171,11 @@ The router prompt and the graph are built from the registry, so nothing else cha
 ```bash
 uv pip install -r requirements-dev.txt
 uv run pytest
+uv run ruff check .            # code style and likely bugs
+uv run ruff format --check .   # formatting; without --check it fixes it
 ```
 
-The tests use a scripted fake model, so they need no API key or network. GitHub Actions runs them on Python 3.11 and 3.12 for every push and pull request.
+The tests use a scripted fake model, so they need no API key or network. GitHub Actions runs them on Python 3.11 and 3.12 for every push and pull request, and checks the code with [ruff](https://docs.astral.sh/ruff/). The rules are in `ruff.toml`.
 
 ## Routing evaluation
 

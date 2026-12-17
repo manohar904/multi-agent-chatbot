@@ -99,9 +99,7 @@ def test_documents_survive_a_restart(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize("name", [SAMPLE.name, "software_license_agreement.txt"])
-def test_a_long_document_is_read_in_parts(
-    store: DocumentStore, monkeypatch: pytest.MonkeyPatch, name: str
-) -> None:
+def test_a_long_document_is_read_in_parts(store: DocumentStore, monkeypatch: pytest.MonkeyPatch, name: str) -> None:
     store.add("t", name, (SAMPLE.parent / name).read_bytes())
     monkeypatch.setattr("app.tools.documents.MAX_READ_CHARS", 1500)
     parts, following = [], 1
@@ -145,9 +143,7 @@ def test_tools_explain_missing_documents(store: DocumentStore) -> None:
 def test_the_agent_searches_only_its_own_conversation(store: DocumentStore) -> None:
     store.add("t", "mine.txt", b"rent is 100")
     store.add("other", "theirs.txt", b"rent is 999")
-    llm = ScriptedLLM(
-        routes=[to("documents")], replies=[tool_call("search_documents", query="rent"), AIMessage("100")]
-    )
+    llm = ScriptedLLM(routes=[to("documents")], replies=[tool_call("search_documents", query="rent"), AIMessage("100")])
     result = build_graph(llm).invoke({"messages": [HumanMessage("rent?")]}, thread_config("t"))
     [found] = [m.text for m in result["messages"] if isinstance(m, ToolMessage)]
     assert "rent is 100" in found

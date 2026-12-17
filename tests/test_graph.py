@@ -36,24 +36,18 @@ def test_greetings_need_no_model_at_all() -> None:
 
 def test_the_backup_model_takes_over_everywhere() -> None:
     main = ScriptedLLM(routes=[RuntimeError("down")], replies=[RuntimeError("down")] * 2)
-    backup = ScriptedLLM(
-        routes=[to("math")], replies=[tool_call("calculate", expression="6*7"), AIMessage("It is 42")]
-    )
+    backup = ScriptedLLM(routes=[to("math")], replies=[tool_call("calculate", expression="6*7"), AIMessage("It is 42")])
     assert ask(build_graph(main, backup=backup), "6 times 7")["messages"][-1].text == "It is 42"
 
 
 def test_tool_results_go_back_to_the_agent() -> None:
-    llm = ScriptedLLM(
-        routes=[to("math")], replies=[tool_call("calculate", expression="6*7"), AIMessage("It is 42")]
-    )
+    llm = ScriptedLLM(routes=[to("math")], replies=[tool_call("calculate", expression="6*7"), AIMessage("It is 42")])
     assert ask(build_graph(llm), "6 times 7")["messages"][-1].text == "It is 42"
     assert llm._agent_inputs[1][-1].text == "42"
 
 
 def test_the_agent_can_recover_from_a_tool_error() -> None:
-    llm = ScriptedLLM(
-        routes=[to("math")], replies=[tool_call("calculate", expression="1/0"), AIMessage("Undefined")]
-    )
+    llm = ScriptedLLM(routes=[to("math")], replies=[tool_call("calculate", expression="1/0"), AIMessage("Undefined")])
     error = next(m for m in ask(build_graph(llm), "q")["messages"] if isinstance(m, ToolMessage))
     assert error.status == "error"
     assert "division by zero" in error.text

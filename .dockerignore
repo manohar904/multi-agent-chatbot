@@ -1,0 +1,15 @@
+# Keep keys, saved data and development files out of the image.
+.env
+.venv/
+data/
+.git/
+.github/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.vscode/
+.idea/
+docs/
+evals/
+tests/

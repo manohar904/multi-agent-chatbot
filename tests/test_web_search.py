@@ -31,10 +31,13 @@ def search() -> str:
 
 
 def test_formats_results_and_drops_redirect_links(monkeypatch) -> None:
-    fake_engines(monkeypatch, [
-        {"title": "Ad", "href": "/go/v1/abc", "body": "ad"},
-        {"title": "Python", "href": "https://python.org", "body": "A language"},
-    ])
+    fake_engines(
+        monkeypatch,
+        [
+            {"title": "Ad", "href": "/go/v1/abc", "body": "ad"},
+            {"title": "Python", "href": "https://python.org", "body": "A language"},
+        ],
+    )
     result = search()
     assert "Title: Python\nURL: https://python.org\nA language" in result
     assert "/go/v1" not in result
@@ -42,10 +45,13 @@ def test_formats_results_and_drops_redirect_links(monkeypatch) -> None:
 
 def test_uses_wikipedia_when_engines_are_blocked(monkeypatch) -> None:
     fake_engines(monkeypatch, DDGSException("No results found."))
-    fake_wikipedia(monkeypatch, [
-        {"title": "Second", "fullurl": "https://w/2", "extract": "b", "index": 2},
-        {"title": "First", "fullurl": "https://w/1", "extract": "a", "index": 1},
-    ])
+    fake_wikipedia(
+        monkeypatch,
+        [
+            {"title": "Second", "fullurl": "https://w/2", "extract": "b", "index": 2},
+            {"title": "First", "fullurl": "https://w/1", "extract": "a", "index": 1},
+        ],
+    )
     result = search()
     assert "Wikipedia" in result
     assert result.index("First") < result.index("Second")

@@ -21,9 +21,7 @@ def search_documents(query: str, config: RunnableConfig) -> str:
 
 
 @tool
-def read_document(
-    file_name: str, config: RunnableConfig, first_page: int = 1, first_passage: int = 1
-) -> str:
+def read_document(file_name: str, config: RunnableConfig, first_page: int = 1, first_passage: int = 1) -> str:
     """Read a document from start to end, for a summary or a question about the whole document.
 
     Use first_page to start at a page. Long documents are cut off. The result then says which

@@ -16,7 +16,7 @@ _NUMBER_WEIGHT = 3  # an exact number says more than a name, which many pages sh
 _NOT_NAMES = frozenset(
     """also although and are based because but can currently for from have here however its latest
     most not note please since some source sources such that the their there these they this those
-    though using was were what when where which while who with yes you your""".split()  # noqa: SIM905
+    though using was were what when where which while who with yes you your""".split()
 )
 
 

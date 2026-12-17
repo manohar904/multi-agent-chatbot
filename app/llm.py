@@ -107,7 +107,7 @@ def invoke_llm(
             reply = backup.invoke(
                 tool_rounds_as_text(messages, lambda m: not _is_from_backup(m)) if mixed else list(messages)
             )
-        except Exception as backup_exc:
+        except Exception as backup_exc:  # noqa: BLE001 - as above
             logger.warning("The backup model failed too: %s", type(backup_exc).__name__)
             raise _unavailable(exc) from exc
         metadata = {**reply.response_metadata, FROM_BACKUP: True}
@@ -159,7 +159,7 @@ def _is_from_backup(message: AIMessage) -> bool:
 
 
 def _unavailable(exc: Exception) -> LLMUnavailableError:
-    logger.debug("LLM call failed", exc_info=True)  # full details with LOG_LEVEL=DEBUG
+    logger.debug("LLM call failed", exc_info=exc)  # full details with LOG_LEVEL=DEBUG
     return LLMUnavailableError(explain(exc, get_settings()))
 
 
@@ -168,7 +168,9 @@ def _log_usage(reply: AIMessage) -> None:
     if usage:
         logger.info(
             "tokens: input=%d output=%d total=%d",
-            usage["input_tokens"], usage["output_tokens"], usage["total_tokens"],
+            usage["input_tokens"],
+            usage["output_tokens"],
+            usage["total_tokens"],
         )
 
 
@@ -179,9 +181,7 @@ def _model_name(settings: Settings) -> str:
 
 def _require(value: T | None, name: str, settings: Settings) -> T:
     if value is None:
-        raise LLMConfigError(
-            f"{name} is not set, but the {settings.llm_provider} provider needs it. Add it to .env."
-        )
+        raise LLMConfigError(f"{name} is not set, but the {settings.llm_provider} provider needs it. Add it to .env.")
     return value
 
 
