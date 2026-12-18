@@ -1,6 +1,6 @@
 """The common shape of a specialist agent."""
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import date
 
@@ -10,6 +10,9 @@ from langchain_core.tools import BaseTool
 
 from app.history import current_turn
 from app.llm import invoke_llm
+
+# Builds a tool that itself calls the model, from the main model and the backup.
+ToolFactory = Callable[[BaseChatModel, BaseChatModel | None], BaseTool]
 
 MAX_TOOL_ROUNDS = 3
 OUT_OF_TOOLS = """You have used all your tool calls for this message. Do not call another tool.
@@ -25,6 +28,11 @@ class Agent:
     system_prompt: str
     tools: tuple[BaseTool, ...] = ()
     knows_files: bool = False  # tell this agent the names of the uploaded files
+    model_tools: tuple[ToolFactory, ...] = ()  # tools that need the model, built by the graph
+
+    def tools_for(self, llm: BaseChatModel, backup: BaseChatModel | None = None) -> list[BaseTool]:
+        """Return every tool of this agent, with the model-using ones built for these models."""
+        return [*self.tools, *(make(llm, backup) for make in self.model_tools)]
 
     def respond(
         self,
@@ -34,9 +42,9 @@ class Agent:
         files: Sequence[str] = (),
     ) -> AIMessage:
         """Answer the conversation, or ask for tool calls that the graph then runs."""
-        if self.tools:
-            llm = llm.bind_tools(self.tools)
-            backup = backup and backup.bind_tools(self.tools)
+        if tools := self.tools_for(llm, backup):
+            llm = llm.bind_tools(tools)
+            backup = backup and backup.bind_tools(tools)
         # Models don't know today's date, which matters for "latest" questions.
         prompt = f"{self.system_prompt}\n\nToday's date is {date.today():%d %B %Y}."
         if self.knows_files:

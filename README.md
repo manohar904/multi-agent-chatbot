@@ -10,7 +10,7 @@ A chatbot built with Python and LangGraph. A router agent reads each message and
 
 - **Routing with structured output:** the router returns a Pydantic object, so it can only choose an agent that exists. It answers small talk itself, and common greetings need no model call.
 - **Tool calling:** web search (free, with Tavily as an optional backup), a safe calculator and list statistics. Tool errors go back to the model, so it can correct its input.
-- **Questions about your files:** upload PDF, Word, text or Markdown files and ask about them. Answers cite the file, and the page for PDFs. Search combines meaning and keywords, and its index stays on your computer.
+- **Questions about your files:** upload PDF, Word, text or Markdown files and ask about them. Answers cite the file, and the page for PDFs. Search combines meaning and keywords, and its index stays on your computer. Summaries cover long files too: the model takes notes on each part, then writes the summary from the notes.
 - **Conversation memory:** each conversation has a thread ID and is kept in memory or in SQLite. Both interfaces list the 20 most recent ones, so you can reopen, rename, download as Markdown or delete them. Deleting a conversation also deletes its uploaded documents.
 - **Five model providers:** Gemini, Ollama, Anthropic, OpenAI and Azure OpenAI, chosen in `.env`.
 - **Two interfaces:** a Streamlit web chat with streaming replies, and a command-line chat.
@@ -33,7 +33,7 @@ flowchart TD
     Research <--> Search["web_search"]
     Travel <--> Search
     Math <--> Calc["calculate<br/>summarize_numbers"]
-    Documents <--> Files["search_documents<br/>read_document"]
+    Documents <--> Files["search_documents<br/>read_document<br/>summarize_document"]
     Files <--> Store[("Document store<br/>memory or SQLite")]
     Coding --> Done
     Research --> Done
@@ -78,7 +78,7 @@ uv run streamlit run ui/streamlit_app.py    # web chat, at http://localhost:8501
 uv run cli.py                               # command line
 ```
 
-On the command line, these manage your conversations. In the web chat, use the sidebar: the ⋮ menu next to a conversation renames it, downloads it or deletes it.
+On the command line, Ctrl+C stops a reply that is taking too long, and `exit` quits. These commands manage your conversations. In the web chat, use the sidebar: the ⋮ menu next to a conversation renames it, downloads it or deletes it.
 
 | Command | Purpose |
 |---|---|
@@ -230,6 +230,6 @@ In a test of 24 messages on Gemini's free tier, the median full reply took 4.2 s
 - The web app has no login, so it only accepts connections from your own computer. Anyone who opens it there can see every listed conversation.
 - With SQLite, conversations and document text are stored unencrypted in `data/`.
 - Scanned PDFs aren't supported, because there is no text recognition. The document search model is made for English.
-- A very long document can't be read whole in one reply, because each agent has a limit of 3 rounds of tool calls.
+- A summary of a long document makes one extra model call for every 12,000 characters, and covers at most 25 of those parts, about 100 to 150 pages. In a test, a 65,000-character file took 43 seconds. Details in a summary can be wrong, so check figures against the file.
 - Answers can be wrong. Links added by the code are chosen by matching words and numbers, so they aren't proof of each statement.
 - By default, the backup comes from the same provider, so it doesn't help if the whole provider is down. Set `LLM_BACKUP_PROVIDER` to avoid this.

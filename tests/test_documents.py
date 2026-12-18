@@ -1,10 +1,12 @@
 import re
 from io import BytesIO
 from pathlib import Path
+from threading import Lock
 
 import pytest
 from docx import Document as WordFile
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+from langchain_core.runnables import RunnableLambda
 from pypdf import PdfWriter
 
 from app.chat import thread_config
@@ -13,7 +15,8 @@ from app.documents.embedder import LocalEmbedder
 from app.documents.reader import DocumentError, read_chunks
 from app.documents.store import Document, DocumentStore, get_document_store
 from app.graph import build_graph
-from app.tools.documents import read_document, search_documents
+from app.tools import documents
+from app.tools.documents import make_summarize_document, read_document, search_documents
 from evals.common import read_cases
 from evals.retrieval import CASES_FILE, Case, rank_of_answer
 from tests.conftest import ScriptedLLM, WordEmbedder, to, tool_call
@@ -179,3 +182,82 @@ def test_a_word_file_that_unpacks_too_large_is_refused(monkeypatch: pytest.Monke
     monkeypatch.setattr(reader, "MAX_UNPACKED_MB", 0)
     with pytest.raises(DocumentError, match="too large when unpacked"):
         read_chunks("a.docx", word_file())
+
+
+class NoteTaker:
+    """A fake model for the summary tool: it answers with the first source label it was shown."""
+
+    def __init__(self) -> None:
+        self.calls: list[str] = []
+        self._lock = Lock()
+
+    def __call__(self, messages) -> AIMessage:
+        system, text = messages[0].text, messages[1].text
+        with self._lock:
+            self.calls.append(system)
+        first_label = re.match(r"\[([^\]]+)\]", text)[1]
+        return AIMessage(f"- note from {first_label}")
+
+    @property
+    def model(self) -> RunnableLambda:
+        return RunnableLambda(self)
+
+
+def summarize(name: str, notes: NoteTaker, focus: str = "") -> str:
+    tool = make_summarize_document(notes.model, None)
+    return tool.invoke({"file_name": name, "focus": focus}, thread_config("t"))
+
+
+def test_a_short_document_is_returned_whole(store: DocumentStore) -> None:
+    store.add("t", "notes.txt", b"The rent is 100.")
+    notes = NoteTaker()
+    assert summarize("notes.txt", notes) == "[notes.txt]\nThe rent is 100."
+    assert notes.calls == []  # no model call needed
+
+
+def test_a_long_document_gets_notes_on_every_part_in_order(store: DocumentStore, monkeypatch) -> None:
+    monkeypatch.setattr(documents, "MAX_READ_CHARS", 1000)
+    monkeypatch.setattr(documents, "PART_CHARS", 1000)
+    store.add("t", SAMPLE.name, SAMPLE.read_bytes())
+    pages = [p.page for p in store.passages("t", SAMPLE.name)]
+    notes = NoteTaker()
+
+    result = summarize(SAMPLE.name, notes, focus="payment terms")
+    found = re.findall(r"Part (\d+) of (\d+)(?: \(pages? ([\d-]+)\))?:\n- note from (.+)", result)
+    assert len(found) == len(notes.calls) > 1
+    assert [int(number) for number, *_ in found] == list(range(1, len(found) + 1))  # in order
+    assert found[0][2].startswith("1") and found[-1][2].endswith(str(pages[-1]))
+    assert all("Pay most attention to: payment terms" in call for call in notes.calls)
+    assert "Only the first" not in result
+
+
+def test_a_very_long_document_says_what_was_left_out(store: DocumentStore, monkeypatch) -> None:
+    monkeypatch.setattr(documents, "MAX_READ_CHARS", 10)
+    monkeypatch.setattr(documents, "PART_CHARS", 10)
+    monkeypatch.setattr(documents, "MAX_PARTS", 2)
+    store.add("t", "notes.txt", "\n\n".join(f"Paragraph {i} " * 100 for i in range(5)).encode())
+    notes = NoteTaker()
+    result = summarize("notes.txt", notes)
+    assert len(notes.calls) == 2
+    total = len(store.passages("t", "notes.txt"))
+    assert total > 2
+    assert f"Part 1 of {total}:\n- note from notes.txt" in result  # files without pages show no pages
+    assert f"Part 3 of {total}" not in result
+    assert result.endswith(f"(Only the first 2 of {total} parts were covered.)")
+
+
+def test_the_summary_tool_explains_a_missing_file(store: DocumentStore) -> None:
+    with pytest.raises(ValueError, match="no such file"):
+        make_summarize_document(NoteTaker().model, None).func("a.txt", thread_config("t"))
+
+
+def test_the_document_agent_summarizes_with_the_graph_model(store: DocumentStore) -> None:
+    store.add("t", "notes.txt", b"The rent is 100.")
+    llm = ScriptedLLM(
+        routes=[to("documents")],
+        replies=[tool_call("summarize_document", file_name="notes.txt"), AIMessage("Rent: 100 [notes.txt]")],
+    )
+    result = build_graph(llm).invoke({"messages": [HumanMessage("summarise my notes")]}, thread_config("t"))
+    tool_result = next(m for m in result["messages"] if isinstance(m, ToolMessage))
+    assert tool_result.status != "error"
+    assert tool_result.text == "[notes.txt]\nThe rent is 100."

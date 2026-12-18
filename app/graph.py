@@ -11,6 +11,7 @@ from typing import Any
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage
 from langchain_core.runnables import RunnableConfig
+from langchain_core.tools import BaseTool
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.state import CompiledStateGraph
@@ -50,8 +51,8 @@ def build_graph(
 
     for agent in AGENTS.values():
         builder.add_node(agent.name, _agent_node(agent, llm, backup))
-        if agent.tools:
-            _add_tool_loop(builder, agent)
+        if tools := agent.tools_for(llm, backup):
+            _add_tool_loop(builder, agent, tools)
         else:
             builder.add_edge(agent.name, END)
 
@@ -63,10 +64,10 @@ def build_graph(
     return builder.compile(checkpointer=checkpointer).with_config(recursion_limit=MAX_STEPS)
 
 
-def _add_tool_loop(builder: StateGraph, agent: Agent) -> None:
+def _add_tool_loop(builder: StateGraph, agent: Agent, tools: list[BaseTool]) -> None:
     tools_node = f"{agent.name}_tools"
     # Tool errors go back to the model as messages, so it can fix its input and retry.
-    builder.add_node(tools_node, ToolNode(agent.tools, handle_tool_errors=_describe_tool_error))
+    builder.add_node(tools_node, ToolNode(tools, handle_tool_errors=_describe_tool_error))
     builder.add_conditional_edges(agent.name, tools_condition, {"tools": tools_node, END: END})
     builder.add_edge(tools_node, agent.name)
 

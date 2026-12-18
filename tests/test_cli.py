@@ -131,3 +131,13 @@ def test_export_reports_a_bad_path(monkeypatch, capsys, tmp_path: Path) -> None:
 def test_rename_needs_a_title(monkeypatch, capsys) -> None:
     chat(monkeypatch, ScriptedLLM(), "/rename")
     assert "Usage: /rename <new title>" in capsys.readouterr().out
+
+
+def test_ctrl_c_stops_the_reply_but_not_the_chat(monkeypatch, capsys) -> None:
+    llm = ScriptedLLM(routes=[KeyboardInterrupt(), to("direct", "Answered.")])
+    monkeypatch.setattr(cli, "new_thread_id", lambda: "first")
+    chat(monkeypatch, llm, "slow question", "next question", "/list")
+    output = capsys.readouterr().out
+    assert "Stopped. Your message was not answered." in output
+    assert "Bot [direct]: Answered." in output
+    assert "* first  slow question" in output  # the stopped question stays in the conversation

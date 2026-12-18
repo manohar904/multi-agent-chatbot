@@ -46,7 +46,7 @@ class WordEmbedder:
 class ScriptedLLM(BaseChatModel):
     """A fake model that plays back prepared routes and replies, and records its input.
 
-    An Exception in either list is raised instead of returned.
+    An exception in either list, including KeyboardInterrupt, is raised instead of returned.
     """
 
     routes: list = Field(default_factory=list)
@@ -88,7 +88,7 @@ class ScriptedLLM(BaseChatModel):
 
 def _next(script: list):
     item = script.pop(0)
-    if isinstance(item, Exception):
+    if isinstance(item, BaseException):
         raise item
     return item
 

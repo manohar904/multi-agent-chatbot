@@ -191,7 +191,7 @@ def main() -> int:
         print(f"Configuration error: {exc}", file=sys.stderr)
         return 1
 
-    print(f"Chatting with {settings.llm_provider}. Type 'exit' to quit.")
+    print(f"Chatting with {settings.llm_provider}. Type 'exit' to quit, or press Ctrl+C to stop a reply.")
     print(f"Conversations: {NEW_COMMAND}, {LIST_COMMAND}, {OPEN_COMMAND} <ID>, {DELETE_COMMAND} <ID>")
     print(f"This conversation: {RENAME_COMMAND} <title>, {EXPORT_COMMAND} [file]")
     print(f"Documents: {UPLOAD_COMMAND} <file>, {FILES_COMMAND}, {REMOVE_COMMAND} <file>")
@@ -227,6 +227,9 @@ def main() -> int:
             continue
         except GraphRecursionError:
             print("Error: the agent used too many tool calls without reaching an answer.\n")
+            continue
+        except KeyboardInterrupt:  # Ctrl+C stops this reply, not the chat
+            print("\nStopped. Your message was not answered. Type 'exit' to quit.\n")
             continue
         logger.info("routed to %s: %s", result["agent"], result["route_reason"])
         print_tool_calls(current_turn(result["messages"]))
