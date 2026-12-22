@@ -22,7 +22,7 @@ def isolated_settings(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     monkeypatch.setitem(Settings.model_config, "env_file", None)
     for name in Settings.model_fields:
         monkeypatch.delenv(name.upper(), raising=False)
-    monkeypatch.setattr(store, "LocalEmbedder", lambda cache_dir: WordEmbedder())
+    monkeypatch.setattr(store, "LocalEmbedder", lambda cache_dir, model_name: WordEmbedder())
     get_settings.cache_clear()
     store.get_document_store.cache_clear()
     yield
@@ -32,6 +32,8 @@ def isolated_settings(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
 
 class WordEmbedder:
     """A fake embedding model: texts that share words get similar vectors."""
+
+    model_name = "test-words"
 
     def embed_passages(self, texts) -> np.ndarray:
         return np.array([self.embed_query(text) for text in texts], dtype=np.float32)
@@ -53,13 +55,21 @@ class ScriptedLLM(BaseChatModel):
     replies: list = Field(default_factory=list)
     _router_inputs: list = PrivateAttr(default_factory=list)
     _agent_inputs: list = PrivateAttr(default_factory=list)
+    _had_tools: list = PrivateAttr(default_factory=list)  # per agent call: were tools bound?
+    _tools_bound: bool = PrivateAttr(default=False)
 
     @property
     def _llm_type(self) -> str:
         return "scripted"
 
     def bind_tools(self, tools, **kwargs):
+        self._tools_bound = True  # recorded by the next agent call
         return self
+
+    def _record(self, messages) -> None:
+        self._agent_inputs.append(messages)
+        self._had_tools.append(self._tools_bound)
+        self._tools_bound = False
 
     def with_structured_output(self, schema, **kwargs):
         def answer(messages: list[BaseMessage]) -> dict:
@@ -70,11 +80,11 @@ class ScriptedLLM(BaseChatModel):
         return RunnableLambda(answer)
 
     def _generate(self, messages, stop=None, run_manager=None, **kwargs) -> ChatResult:
-        self._agent_inputs.append(messages)
+        self._record(messages)
         return ChatResult(generations=[ChatGeneration(message=_next(self.replies))])
 
     def _stream(self, messages, stop=None, run_manager=None, **kwargs):
-        self._agent_inputs.append(messages)
+        self._record(messages)
         reply = _next(self.replies)
         if reply.tool_calls:
             yield ChatGenerationChunk(message=AIMessageChunk("", tool_calls=reply.tool_calls))

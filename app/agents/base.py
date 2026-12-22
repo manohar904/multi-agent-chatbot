@@ -8,7 +8,7 @@ from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, AnyMessage, SystemMessage
 from langchain_core.tools import BaseTool
 
-from app.history import current_turn
+from app.history import current_turn, tool_rounds_as_text
 from app.llm import invoke_llm
 
 # Builds a tool that itself calls the model, from the main model and the backup.
@@ -42,15 +42,18 @@ class Agent:
         files: Sequence[str] = (),
     ) -> AIMessage:
         """Answer the conversation, or ask for tool calls that the graph then runs."""
-        if tools := self.tools_for(llm, backup):
-            llm = llm.bind_tools(tools)
-            backup = backup and backup.bind_tools(tools)
         # Models don't know today's date, which matters for "latest" questions.
         prompt = f"{self.system_prompt}\n\nToday's date is {date.today():%d %B %Y}."
         if self.knows_files:
             prompt += f"\n\nUploaded files: {', '.join(files) or 'none'}."
         if _tool_rounds(messages) >= MAX_TOOL_ROUNDS:
+            # Models can ignore an instruction, so the tools are taken away. Without tools, the
+            # earlier tool calls must be text, because providers reject calls to unknown tools.
             prompt += f"\n\n{OUT_OF_TOOLS}"
+            messages = tool_rounds_as_text(messages, lambda message: True)
+        elif tools := self.tools_for(llm, backup):
+            llm = llm.bind_tools(tools)
+            backup = backup and backup.bind_tools(tools)
         return invoke_llm(llm, [SystemMessage(prompt), *messages], backup)
 
 

@@ -143,10 +143,10 @@ def load_turns(graph: CompiledStateGraph, thread_id: str) -> list[Turn]:
     return [_to_turn(messages) for messages in split_turns(state.get("messages", []))]
 
 
-def list_conversations(graph: CompiledStateGraph) -> list[Conversation]:
-    """Return the stored conversations, most recently used first."""
+def list_conversations(graph: CompiledStateGraph, prefix: str = "") -> list[Conversation]:
+    """Return the stored conversations whose IDs start with `prefix`, most recently used first."""
     found = []
-    for thread_id in recent_thread_ids(graph.checkpointer, MAX_CONVERSATIONS):
+    for thread_id in recent_thread_ids(graph.checkpointer, MAX_CONVERSATIONS, prefix):
         if title := conversation_title(graph, thread_id):
             found.append(Conversation(thread_id, _shorten(title, MAX_TITLE_CHARS), title))
     return found

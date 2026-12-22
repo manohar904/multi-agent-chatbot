@@ -3,6 +3,7 @@
 Every method takes a thread_id, so one conversation never sees another's documents.
 """
 
+import logging
 import re
 import sqlite3
 from collections import defaultdict
@@ -13,10 +14,14 @@ from pathlib import Path
 from threading import RLock
 
 import numpy as np
+from pydantic import SecretStr
 
 from app.config import PROJECT_ROOT, MemoryBackend, get_settings
-from app.documents.embedder import Embedder, LocalEmbedder
+from app.documents.embedder import MODELS, Embedder, LocalEmbedder
 from app.documents.reader import read_chunks
+from app.storage import connect
+
+logger = logging.getLogger(__name__)
 
 CANDIDATES = 20  # results taken from each kind of search before they are combined
 RRF_K = 60  # the usual constant for reciprocal rank fusion
@@ -32,7 +37,10 @@ CREATE TABLE IF NOT EXISTS chunks (
 );
 CREATE INDEX IF NOT EXISTS chunks_by_document ON chunks (document_id);
 CREATE VIRTUAL TABLE IF NOT EXISTS words USING fts5 (text, tokenize = 'porter unicode61');
+CREATE TABLE IF NOT EXISTS facts (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 """
+# Stores made before the model was recorded used this one.
+FIRST_MODEL = "BAAI/bge-small-en-v1.5"
 
 
 @dataclass(frozen=True)
@@ -60,18 +68,18 @@ class Passage:
 class DocumentStore:
     """The documents of every conversation."""
 
-    def __init__(self, embedder: Embedder, path: Path | None = None) -> None:
-        """Open the store at `path`, or keep it in memory if there is no path."""
-        if path:
-            path.parent.mkdir(parents=True, exist_ok=True)
-        self._db = sqlite3.connect(path or ":memory:", check_same_thread=False)
+    def __init__(self, embedder: Embedder, path: Path | None = None, key: SecretStr | None = None) -> None:
+        """Open the store at `path`, encrypted if there is a key, or keep it in memory if there is no path."""
+        self._db = connect(path, key) if path else sqlite3.connect(":memory:", check_same_thread=False)
         self._db.executescript(_SCHEMA)
         self._lock = RLock()  # the UI and the graph use this from different threads
         self._embedder = embedder
+        self._vectors_checked = False
 
     def add(self, thread_id: str, name: str, data: bytes) -> Document:
         """Index a file, replacing an earlier one with the same name."""
         chunks = read_chunks(name, data)
+        self._use_current_model()
         vectors = self._embedder.embed_passages([chunk.text for chunk in chunks])
         pages = max((chunk.page for chunk in chunks if chunk.page), default=None)
         with self._lock, self._db:  # one transaction: all of the file is stored, or none of it
@@ -120,6 +128,7 @@ class DocumentStore:
         """Return chunk IDs, closest vectors first. Comparing all of them is fast at this size."""
         sql = """SELECT c.id, c.embedding FROM chunks c JOIN documents d ON d.id = c.document_id
                  WHERE d.thread_id = ?"""
+        self._use_current_model()
         with self._lock:
             rows = self._db.execute(sql, (thread_id,)).fetchall()
         if not rows:
@@ -146,6 +155,35 @@ class DocumentStore:
                  WHERE c.id = ?"""
         with self._lock:
             return [Passage(*self._db.execute(sql, (chunk_id,)).fetchone()) for chunk_id in chunk_ids]
+
+    def _use_current_model(self) -> None:
+        """Rebuild every vector from the stored text if another search model made them.
+
+        Runs once, on first use rather than at startup, because it may download the model.
+        """
+        if self._vectors_checked:
+            return
+        with self._lock:
+            if self._vectors_checked:
+                return
+            row = self._db.execute("SELECT value FROM facts WHERE key = 'embedding_model'").fetchone()
+            has_chunks = self._db.execute("SELECT 1 FROM chunks LIMIT 1").fetchone()
+            made_by = row[0] if row else (FIRST_MODEL if has_chunks else None)
+            if made_by != self._embedder.model_name:
+                rows = self._db.execute("SELECT id, text FROM chunks ORDER BY id").fetchall()
+                if rows:
+                    logger.info("Rebuilding the search vectors of %d passages", len(rows))
+                vectors = self._embedder.embed_passages([text for _, text in rows]) if rows else []
+                with self._db:  # one transaction: all vectors change, or none
+                    self._db.executemany(
+                        "UPDATE chunks SET embedding = ? WHERE id = ?",
+                        [(vector.tobytes(), chunk_id) for (chunk_id, _), vector in zip(rows, vectors, strict=True)],
+                    )
+                    self._db.execute(
+                        "INSERT OR REPLACE INTO facts (key, value) VALUES ('embedding_model', ?)",
+                        (self._embedder.model_name,),
+                    )
+            self._vectors_checked = True
 
     def close(self) -> None:
         """Close the database file."""
@@ -176,4 +214,5 @@ def get_document_store() -> DocumentStore:
     """Return the shared store. Documents are kept for as long as conversations are."""
     settings = get_settings()
     path = settings.documents_path if settings.memory_backend is MemoryBackend.SQLITE else None
-    return DocumentStore(LocalEmbedder(PROJECT_ROOT / "data" / "models"), path)
+    embedder = LocalEmbedder(PROJECT_ROOT / "data" / "models", MODELS[settings.document_languages][0])
+    return DocumentStore(embedder, path, settings.data_encryption_key)

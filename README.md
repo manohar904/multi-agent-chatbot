@@ -10,13 +10,14 @@ A chatbot built with Python and LangGraph. A router agent reads each message and
 
 - **Routing with structured output:** the router returns a Pydantic object, so it can only choose an agent that exists. It answers small talk itself, and common greetings need no model call.
 - **Tool calling:** web search (free, with Tavily as an optional backup), a safe calculator and list statistics. Tool errors go back to the model, so it can correct its input.
-- **Questions about your files:** upload PDF, Word, text or Markdown files and ask about them. Answers cite the file, and the page for PDFs. Search combines meaning and keywords, and its index stays on your computer. Summaries cover long files too: the model takes notes on each part, then writes the summary from the notes.
+- **Questions about your files:** upload PDF, Word, text or Markdown files and ask about them, including scanned PDFs and, as an option, other languages. Answers cite the file, and the page for PDFs. Search combines meaning and keywords, and its index stays on your computer. Summaries cover long files too: the model takes notes on each part, then writes the summary from the notes.
 - **Conversation memory:** each conversation has a thread ID and is kept in memory or in SQLite. Both interfaces list the 20 most recent ones, so you can reopen, rename, download as Markdown or delete them. Deleting a conversation also deletes its uploaded documents.
 - **Five model providers:** Gemini, Ollama, Anthropic, OpenAI and Azure OpenAI, chosen in `.env`.
 - **Two interfaces:** a Streamlit web chat with streaming replies, and a command-line chat.
 - **Backup model:** it takes over when the main model fails, and races it when routing is slow. It can come from another provider, in case the whole main one is down.
 - **Source links:** if an answer used a web search but cites none of the results, the code adds links to the pages that share the most numbers and names with the answer. If no page matches, it says so.
 - **Clear errors:** temporary failures are retried, and the rest are explained in plain words.
+- **Optional logins and encryption:** add users to give each one their own conversations, and set a key to encrypt the saved data.
 
 ## Architecture
 
@@ -107,7 +108,7 @@ docker compose up --build
 
 Open http://localhost:8501. The port is only open to your own computer, because the app has no login. If 8501 is in use, start it with `PORT=8502` set. Conversations and uploaded documents are kept in the `chatbot-data` volume, so they survive restarts. `docker compose down -v` deletes them.
 
-For the command line, run `docker compose run --rm chatbot python cli.py`. To use Ollama on your computer, set `OLLAMA_BASE_URL=http://host.docker.internal:11434`, because `localhost` inside the container is the container itself.
+For the command line, run `docker compose run --rm chatbot python cli.py`. To add a login user, run `docker compose run --rm chatbot python -m app.users add alice`. To use Ollama on your computer, set `OLLAMA_BASE_URL=http://host.docker.internal:11434`, because `localhost` inside the container is the container itself.
 
 ## Ask about your files
 
@@ -124,7 +125,9 @@ To try it, upload `evals/files/supply_agreement.pdf`, a fictional contract, and 
 - Files can be up to 10 MB, and PDFs up to 300 pages.
 - Each conversation sees only its own files.
 - From Word files, only paragraphs and tables are read, not headers, footers or text boxes.
-- The first upload downloads a search model of about 65 MB, which then runs on your computer.
+- **Scanned PDFs:** pages without text are read with text recognition (RapidOCR), on your computer. It takes about 3 seconds a page, so up to 50 scanned pages are read per file. It reads English and Chinese, and can misread small or blurry print.
+- **Languages:** search is made for English. For documents or questions in other languages, set `DOCUMENT_LANGUAGES=multilingual`. It uses Google's `embeddinggemma-300m`, which searched best in English, French and Hindi in a test, but downloads about 1.24 GB and makes uploads about 3.5 times slower. Saved documents are re-indexed automatically when you switch.
+- The first upload downloads the search model, about 65 MB in English, which then runs on your computer.
 - The passages used in an answer are sent to your model provider, so don't upload confidential files if you use Gemini's free tier.
 
 ## Configuration
@@ -143,9 +146,28 @@ Set these in `.env`, then restart the app.
 | `LLM_BACKUP_AFTER_SECONDS` | `6` | How long the router waits before also asking the backup |
 | `LLM_TIMEOUT_SECONDS` | `60` | Time limit for each attempt. At most 30 for the main model if there is a backup |
 | `LLM_MAX_RETRIES` | `2` | Retries after a temporary failure. With a backup, only the backup retries. Not used by Ollama |
+| `DOCUMENT_LANGUAGES` | `english` | `multilingual` searches documents in about 100 languages, with a larger model |
+| `DATA_ENCRYPTION_KEY` | none | With `sqlite`, encrypts the saved conversations and documents. At least 16 characters |
+| `USERS_PATH` | `data/users.json` | Where web chat logins are kept |
 | `LOG_LEVEL` | `INFO` | `DEBUG` shows full error details |
 
 For more reliable web search, create a free key at https://app.tavily.com and set `TAVILY_API_KEY`. In December 2026, the free plan included 1,000 searches a month and needed no credit card. The app tries the free search engines first, then Tavily, then Wikipedia. Queries go to Tavily only when the free engines return nothing.
+
+### Encrypt saved data
+
+With `MEMORY_BACKEND=sqlite`, set `DATA_ENCRYPTION_KEY` to a long random value, such as the output of `uv run python -c "import secrets; print(secrets.token_urlsafe(32))"`. Both files in `data/` are then encrypted with SQLCipher, including the document search index. Files saved before you set the key are encrypted the next time the app starts. **Keep the key somewhere safe: without it, the saved data can't be read.** Exported conversations are not encrypted.
+
+### Logins
+
+The web chat has no login until you add a user:
+
+```bash
+uv run python -m app.users add alice      # asks for a password of at least 10 characters
+uv run python -m app.users list
+uv run python -m app.users remove alice
+```
+
+With at least one user, the web chat asks for a name and password, and each user sees only their own conversations and documents. Passwords are stored only as scrypt hashes. After 5 wrong passwords, a name is locked for 5 minutes. Refreshing the page logs you out. The command line has no login, because whoever runs it can already read `data/`. It lists every user's conversations, and conversations from before logins were added are only listed there.
 
 `.env.example` lists the keys each provider needs. With SQLite, both interfaces share the same conversations and keep them after a restart. To start the command line in one of them, use `uv run cli.py --thread <id>`.
 
@@ -199,7 +221,7 @@ uv run python -m evals.answers
 
 This asks the whole chatbot 28 questions, 6 of them about uploaded files, and checks each answer for the right facts, agent, tool and source links. For the latest versions of Python and Node.js, it compares the answer with python.org and nodejs.org.
 
-Latest full result: **28 of 28 passed** on 17 December 2026, with a median reply time of 3.4 seconds. See the [full report](evals/answer_results.md). The Python and Node.js questions are checked against the latest versions on the official sites. Each question was asked 8 times before and after the research agent's instructions were improved. Python went from 6 of 8 right to 8 of 8, and Node.js stayed at 8 of 8. The checks look for key facts, so they don't judge style or every detail.
+Latest full result: **27 of 28 passed** on 22 December 2026, with a median reply time of 4.9 seconds. See the [full report](evals/answer_results.md). The one failure said Python 3.14 was the latest version, when python.org lists 3.15. The Python and Node.js questions are checked against the latest versions on the official sites. In an earlier test, each was asked 8 times before and after the research agent's instructions were improved: Python went from 6 of 8 right to 8 of 8, and Node.js stayed at 8 of 8. So the Python answer is still sometimes wrong. The checks look for key facts, so they don't judge style or every detail.
 
 ## Retrieval evaluation
 
@@ -227,9 +249,9 @@ In a test of 24 messages on Gemini's free tier, the median full reply took 4.2 s
 ## Limitations
 
 - Free search engines often block automated requests. The app then uses Wikipedia, which may be less current. Set `TAVILY_API_KEY` to search with Tavily before that.
-- The web app has no login, so it only accepts connections from your own computer. Anyone who opens it there can see every listed conversation.
-- With SQLite, conversations and document text are stored unencrypted in `data/`.
-- Scanned PDFs aren't supported, because there is no text recognition. The document search model is made for English.
+- The web app accepts connections only from your own computer. Without users, anyone who opens it there can see every listed conversation. With users, it could be opened to your network (`--server.address 0.0.0.0`), but it has no HTTPS, so passwords would cross the network unencrypted.
+- Without `DATA_ENCRYPTION_KEY`, conversations and document text are stored unencrypted in `data/`.
+- Text recognition reads English and Chinese printed text. Handwriting, and other scripts in scanned pages, are read poorly or not at all.
 - A summary of a long document makes one extra model call for every 12,000 characters, and covers at most 25 of those parts, about 100 to 150 pages. In a test, a 65,000-character file took 43 seconds. Details in a summary can be wrong, so check figures against the file.
 - Answers can be wrong. Links added by the code are chosen by matching words and numbers, so they aren't proof of each statement.
 - By default, the backup comes from the same provider, so it doesn't help if the whole provider is down. Set `LLM_BACKUP_PROVIDER` to avoid this.

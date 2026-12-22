@@ -20,6 +20,13 @@ class Provider(StrEnum):
     AZURE_OPENAI = "azure_openai"
 
 
+class DocumentLanguages(StrEnum):
+    """Which languages document search understands (the values of DOCUMENT_LANGUAGES)."""
+
+    ENGLISH = "english"  # a small, fast model
+    MULTILINGUAL = "multilingual"  # about 100 languages, a larger and slower model
+
+
 class MemoryBackend(StrEnum):
     """Where conversations are stored (the allowed values of MEMORY_BACKEND)."""
 
@@ -65,6 +72,10 @@ class Settings(BaseSettings):
     memory_backend: MemoryBackend = MemoryBackend.MEMORY
     sqlite_path: Path = PROJECT_ROOT / "data" / "conversations.db"
     documents_path: Path = PROJECT_ROOT / "data" / "documents.db"
+    document_languages: DocumentLanguages = DocumentLanguages.ENGLISH
+    users_path: Path = PROJECT_ROOT / "data" / "users.json"  # web chat logins, if any
+    # With sqlite, encrypts both files. Lose it and the saved data can't be read.
+    data_encryption_key: SecretStr | None = None
 
     log_level: str = "INFO"
 

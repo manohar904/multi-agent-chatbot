@@ -61,6 +61,18 @@ def test_the_agent_is_told_when_tools_run_out() -> None:
     assert [OUT_OF_TOOLS in prompt for prompt in prompts] == [False] * MAX_TOOL_ROUNDS + [True]
 
 
+def test_the_agent_cannot_call_tools_after_the_limit() -> None:
+    """A model that ignores the instruction can't call a tool anyway, so the reply ends."""
+    calls = [tool_call("calculate", expression=f"{i}+1") for i in range(MAX_TOOL_ROUNDS)]
+    llm = ScriptedLLM(routes=[to("math")], replies=[*calls, AIMessage("4, from what I found")])
+    result = ask(build_graph(llm), "q")
+    assert llm._had_tools == [True] * MAX_TOOL_ROUNDS + [False]
+    last_input = llm._agent_inputs[-1]
+    assert not any(isinstance(m, ToolMessage) or getattr(m, "tool_calls", None) for m in last_input)
+    assert "[Result of the tool calculate with {'expression': '2+1'}]" in last_input[-1].text
+    assert result["messages"][-1].text == "4, from what I found"
+
+
 def test_threads_are_remembered_separately() -> None:
     llm = ScriptedLLM(
         routes=[to("coding"), to("math"), to("coding")], replies=[AIMessage(x) for x in ("a1", "a2", "b1")]

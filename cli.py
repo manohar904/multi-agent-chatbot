@@ -187,6 +187,7 @@ def main() -> int:
         settings = get_settings()
         configure_logging(settings.log_level)
         graph = build_graph(get_llm(settings), get_checkpointer(settings), get_backup_llm(settings))
+        get_document_store()  # opened now, so a wrong encryption key is reported at startup
     except (ValidationError, LLMConfigError, ValueError) as exc:
         print(f"Configuration error: {exc}", file=sys.stderr)
         return 1

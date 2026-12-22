@@ -18,6 +18,7 @@ from pathlib import Path
 import httpx
 from langchain_core.messages import AnyMessage, HumanMessage, ToolMessage
 from langgraph.checkpoint.memory import MemorySaver
+from langgraph.errors import GraphRecursionError
 from langgraph.graph.state import CompiledStateGraph
 from pydantic import BaseModel, ValidationError
 
@@ -103,6 +104,8 @@ def run_case(
         state = with_retries(lambda: ask(case.question), sleep)
     except LLMUnavailableError as exc:
         return Result(case, [f"no answer: {exc}"], "", None)
+    except GraphRecursionError:
+        return Result(case, ["no answer: too many steps without an answer"], "", None)
     seconds = time.perf_counter() - started
     turn = current_turn(state["messages"])
     return Result(case, check(case, state["agent"], turn, current), turn[-1].text, seconds)

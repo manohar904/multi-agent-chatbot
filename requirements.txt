@@ -18,7 +18,13 @@ fastembed>=0.7,<1
 langchain-text-splitters>=1.0,<2
 numpy>=1.26,<3
 pypdf>=6,<8
+# Reading scanned PDF pages, on this computer
+pypdfium2>=5,<6
+rapidocr>=3.10,<4
 python-docx>=1.1,<2
+
+# Encrypted storage, when DATA_ENCRYPTION_KEY is set
+sqlcipher3>=0.7,<1
 
 # Web UI
 streamlit>=1.68,<2

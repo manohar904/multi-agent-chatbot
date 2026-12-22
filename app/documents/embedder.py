@@ -7,13 +7,21 @@ from typing import Protocol
 
 import numpy as np
 
+from app.config import DocumentLanguages
 from app.documents.reader import DocumentError
 
-MODEL_NAME = "BAAI/bge-small-en-v1.5"  # English; downloads about 65 MB on first use
+# The model for each DOCUMENT_LANGUAGES setting, and its download size in MB.
+MODELS = {
+    DocumentLanguages.ENGLISH: ("BAAI/bge-small-en-v1.5", 65),
+    DocumentLanguages.MULTILINGUAL: ("google/embeddinggemma-300m", 1240),
+}
+MODEL_NAME = MODELS[DocumentLanguages.ENGLISH][0]
 
 
 class Embedder(Protocol):
     """Returns one unit-length vector per row, so a dot product is the cosine similarity."""
+
+    model_name: str  # vectors from different models can't be compared
 
     def embed_passages(self, texts: Sequence[str]) -> np.ndarray:
         """Embed text to be searched."""
@@ -25,19 +33,22 @@ class Embedder(Protocol):
 class LocalEmbedder:
     """Needs no API key, and no document text leaves the computer."""
 
-    def __init__(self, cache_dir: Path) -> None:
+    def __init__(self, cache_dir: Path, model_name: str = MODEL_NAME) -> None:
         self._cache_dir = cache_dir
+        self.model_name = model_name
 
     @cached_property
     def _model(self):
         from fastembed import TextEmbedding  # slow to import, so only when first needed
 
         try:
-            return TextEmbedding(MODEL_NAME, cache_dir=str(self._cache_dir))
+            return TextEmbedding(self.model_name, cache_dir=str(self._cache_dir))
         except Exception as exc:  # the download can fail in many ways
+            size = next((mb for name, mb in MODELS.values() if name == self.model_name), None)
+            download = f"about {size:,} MB" if size else "it"
             raise DocumentError(
                 "The document search model could not be loaded. Its first use needs an internet "
-                "connection to download about 65 MB. Check the connection and try again."
+                f"connection to download {download}. Check the connection and try again."
             ) from exc
 
     def embed_passages(self, texts: Sequence[str]) -> np.ndarray:

@@ -10,10 +10,14 @@ from docx.table import Table
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 from pypdf import PdfReader
 
+from app.documents.ocr import OcrError, read_scanned_pages
+
 SUPPORTED_TYPES = ("pdf", "docx", "txt", "md")
 MAX_FILE_MB = 10
 MAX_PAGES = 300
 MAX_UNPACKED_MB = 100  # Word files are zip archives, and a tiny one can unpack to gigabytes
+MIN_PAGE_CHARS = 20  # a PDF page with less text than this is treated as scanned
+MAX_SCANNED_PAGES = 50  # text recognition takes about 3 seconds a page
 
 # About 250 tokens each, well inside the embedding model's 512-token limit.
 _splitter = RecursiveCharacterTextSplitter(chunk_size=1000, chunk_overlap=150)
@@ -46,7 +50,7 @@ def read_chunks(name: str, data: bytes) -> list[Chunk]:
         pages = [(None, read(name, data))]
     chunks = [Chunk(text, page) for page, content in pages for text in _splitter.split_text(content)]
     if not chunks:
-        raise DocumentError(f"{name} has no readable text. Scanned documents aren't supported.")
+        raise DocumentError(f"{name} has no readable text.")
     return chunks
 
 
@@ -57,11 +61,30 @@ def _read_pdf(name: str, data: bytes) -> list[tuple[int, str]]:
             raise DocumentError(f"{name} is password-protected.")
         if len(reader.pages) > MAX_PAGES:
             raise DocumentError(f"{name} has more than {MAX_PAGES} pages.")
-        return [(number, page.extract_text()) for number, page in enumerate(reader.pages, start=1)]
+        pages = [(number, page.extract_text()) for number, page in enumerate(reader.pages, start=1)]
     except DocumentError:
         raise
     except Exception as exc:  # pypdf raises many types of error for damaged files
         raise DocumentError(f"{name} is damaged or is not a real PDF.") from exc
+    return _with_scanned_text(name, data, pages)
+
+
+def _with_scanned_text(name: str, data: bytes, pages: list[tuple[int, str]]) -> list[tuple[int, str]]:
+    """Fill in the text of scanned pages, which have little or no text of their own."""
+    scanned = [number for number, text in pages if len(text.strip()) < MIN_PAGE_CHARS]
+    if not scanned:
+        return pages
+    if len(scanned) > MAX_SCANNED_PAGES:
+        raise DocumentError(
+            f"{name} has {len(scanned)} scanned pages. At most {MAX_SCANNED_PAGES} can be read, "
+            "so split the file or use a copy with text."
+        )
+    try:
+        found = read_scanned_pages(data, scanned)
+    except OcrError as exc:
+        raise DocumentError(f"The scanned pages of {name} could not be read: {exc}") from exc
+    # Keep the page's own text if recognition found nothing better.
+    return [(number, found[number] if len(found.get(number, "")) > len(text) else text) for number, text in pages]
 
 
 def _read_word(name: str, data: bytes) -> str:

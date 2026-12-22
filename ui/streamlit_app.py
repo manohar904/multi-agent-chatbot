@@ -23,6 +23,7 @@ from app.chat import (
     ToolFinished,
     ToolStarted,
     ToolUse,
+    conversation_title,
     delete_conversation,
     export_file_name,
     export_markdown,
@@ -38,6 +39,7 @@ from app.graph import build_graph
 from app.llm import LLMConfigError, LLMUnavailableError, get_backup_llm, get_llm
 from app.logs import configure_logging
 from app.memory import get_checkpointer
+from app.users import OWNER_SEPARATOR, UserError, UserStore, owns
 
 _CODE_OR_SPECIAL = re.compile(r"(```.*?(?:```|\Z)|`[^`\n]*`)|(\$)|(!\[)", re.DOTALL)
 
@@ -47,6 +49,7 @@ def get_graph() -> CompiledStateGraph:
     """Build the graph once. Streamlit reruns this whole file on every interaction."""
     settings = get_settings()
     configure_logging(settings.log_level)
+    get_document_store()  # opened now, so a wrong encryption key is reported at startup
     return build_graph(get_llm(settings), get_checkpointer(settings), get_backup_llm(settings))
 
 
@@ -158,7 +161,7 @@ def save_title(graph: CompiledStateGraph, thread_id: str) -> None:
     key = f"title-{thread_id}"
     rename_conversation(graph, thread_id, st.session_state[key])
     # An empty title brings back the first question, so show that in the box.
-    st.session_state[key] = next(c.full_title for c in list_conversations(graph) if c.thread_id == thread_id)
+    st.session_state[key] = conversation_title(graph, thread_id)
 
 
 def show_conversation_menu(graph: CompiledStateGraph, conversation: Conversation) -> None:
@@ -215,11 +218,50 @@ def show_conversations(graph: CompiledStateGraph, conversations: list[Conversati
             show_conversation_menu(graph, conversation)
 
 
-def current_thread_id() -> str:
-    """Keep the conversation ID in the URL, so refreshing the page doesn't lose the chat."""
-    if "thread" not in st.query_params:
-        st.query_params["thread"] = uuid.uuid4().hex[:8]
+def current_thread_id(user: str | None) -> str:
+    """Keep the conversation ID in the URL, so refreshing the page doesn't lose the chat.
+
+    With a login, IDs start with the user's name, and another user's conversation can't be opened.
+    """
+    if "thread" not in st.query_params or (user and not owns(user, st.query_params["thread"])):
+        prefix = user + OWNER_SEPARATOR if user else ""
+        st.query_params["thread"] = prefix + uuid.uuid4().hex[:8]
     return st.query_params["thread"]
+
+
+@st.cache_resource
+def get_users() -> UserStore:
+    """One store for every session, so wrong passwords are counted across browser tabs."""
+    return UserStore(get_settings().users_path)
+
+
+def log_in(users: UserStore) -> str | None:
+    """Return the logged-in user. Without any users, there is no login and this returns None."""
+    if not users.names():
+        return None
+    if user := st.session_state.get("user"):
+        return user
+    with st.form("login"):
+        st.subheader("Log in")
+        name = st.text_input("Name", key="login-name")
+        password = st.text_input("Password", type="password", key="login-password")
+        submitted = st.form_submit_button("Log in", type="primary")
+    if submitted:
+        try:
+            if users.check(name.strip().lower(), password):
+                st.session_state["user"] = name.strip().lower()
+                st.query_params.pop("thread", None)  # never continue the previous user's conversation
+                st.rerun()
+            st.error("Wrong name or password.")
+        except UserError as exc:
+            st.error(str(exc))
+    st.stop()
+
+
+def log_out() -> None:
+    """Forget the user and the open conversation."""
+    st.session_state.pop("user", None)
+    st.query_params.pop("thread", None)
 
 
 def main() -> None:
@@ -233,14 +275,18 @@ def main() -> None:
         st.error(f"Configuration error: {exc}")
         st.stop()
 
+    user = log_in(get_users())
     with st.sidebar:
         if st.button("New conversation", icon=":material/add:", width="stretch"):
             st.query_params.pop("thread", None)
-        thread_id = current_thread_id()
+        thread_id = current_thread_id(user)
         show_documents(thread_id)
-        conversations = list_conversations(graph)
+        conversations = list_conversations(graph, user + OWNER_SEPARATOR if user else "")
         show_conversations(graph, conversations, thread_id)
         st.divider()
+        if user:
+            st.caption(f"Logged in as **{user}**")
+            st.button("Log out", key="log-out", icon=":material/logout:", on_click=log_out)
         st.caption(f"Conversation: {thread_id}")
         st.caption(f"Model provider: {settings.llm_provider}")
         st.caption(f"Memory: {settings.memory_backend}")

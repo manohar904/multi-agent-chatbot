@@ -1,8 +1,10 @@
 import re
+import sqlite3
 from io import BytesIO
 from pathlib import Path
 from threading import Lock
 
+import numpy as np
 import pytest
 from docx import Document as WordFile
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
@@ -11,6 +13,7 @@ from pypdf import PdfWriter
 
 from app.chat import thread_config
 from app.documents import reader
+from app.documents import store as store_module
 from app.documents.embedder import LocalEmbedder
 from app.documents.reader import DocumentError, read_chunks
 from app.documents.store import Document, DocumentStore, get_document_store
@@ -261,3 +264,126 @@ def test_the_document_agent_summarizes_with_the_graph_model(store: DocumentStore
     tool_result = next(m for m in result["messages"] if isinstance(m, ToolMessage))
     assert tool_result.status != "error"
     assert tool_result.text == "[notes.txt]\nThe rent is 100."
+
+
+def scanned_copy(pdf: bytes) -> bytes:
+    """Return a PDF with a picture of each page and no text, as a scanner makes."""
+    import pypdfium2 as pdfium
+
+    images = [page.render(scale=150 / 72).to_pil().convert("RGB") for page in pdfium.PdfDocument(pdf)]
+    buffer = BytesIO()
+    images[0].save(buffer, format="PDF", save_all=True, append_images=images[1:], resolution=150)
+    return buffer.getvalue()
+
+
+def text_and_blank_pdf() -> bytes:
+    writer, buffer = PdfWriter(), BytesIO()
+    writer.append(BytesIO(SAMPLE.read_bytes()), pages=[0])
+    writer.add_blank_page(width=100, height=100)
+    writer.write(buffer)
+    return buffer.getvalue()
+
+
+def test_scanned_pages_are_read_with_their_page_numbers() -> None:
+    chunks = read_chunks("scan.pdf", scanned_copy(SAMPLE.read_bytes()))
+    text = {page: " ".join(c.text for c in chunks if c.page == page) for page in {c.page for c in chunks}}
+    assert "Brightforge Components Limited" in text[1]
+    assert "sixty (60) days" in text[2]
+
+
+def test_only_pages_without_text_are_recognised(monkeypatch: pytest.MonkeyPatch) -> None:
+    asked = []
+
+    def fake_ocr(data: bytes, page_numbers: list[int]) -> dict[int, str]:
+        asked.extend(page_numbers)
+        return {number: "Handwritten note: the rent is 100." for number in page_numbers}
+
+    monkeypatch.setattr(reader, "read_scanned_pages", fake_ocr)
+    chunks = read_chunks("mixed.pdf", text_and_blank_pdf())
+    assert asked == [2]
+    assert [c.page for c in chunks if "Handwritten" in c.text] == [2]
+    assert any("Aldermoor" in c.text for c in chunks if c.page == 1)
+
+
+def test_too_many_scanned_pages_are_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(reader, "MAX_SCANNED_PAGES", 0)
+    with pytest.raises(DocumentError, match="1 scanned pages. At most 0"):
+        read_chunks("a.pdf", blank_pdf())
+
+
+def test_a_recognition_failure_is_explained(monkeypatch: pytest.MonkeyPatch) -> None:
+    def broken(data: bytes, page_numbers: list[int]) -> dict[int, str]:
+        raise reader.OcrError("model missing")
+
+    monkeypatch.setattr(reader, "read_scanned_pages", broken)
+    with pytest.raises(DocumentError, match="scanned pages of a.pdf could not be read: model missing"):
+        read_chunks("a.pdf", blank_pdf())
+
+
+class CountingEmbedder(WordEmbedder):
+    """The test embedder under another model name, counting the passages it embeds."""
+
+    def __init__(self, model_name: str) -> None:
+        self.model_name = model_name
+        self.embedded = 0
+
+    def embed_passages(self, texts) -> np.ndarray:
+        self.embedded += len(texts)
+        return super().embed_passages(texts)
+
+
+def test_vectors_are_rebuilt_when_the_search_model_changes(tmp_path: Path) -> None:
+    path = tmp_path / "documents.db"
+    first = DocumentStore(CountingEmbedder("model-a"), path)
+    first.add("t", "lease.txt", b"The rent is 100 a month.")
+    first.close()
+
+    same = DocumentStore(CountingEmbedder("model-a"), path)
+    assert same.search("t", "rent")
+    assert same._embedder.embedded == 0  # nothing to rebuild
+    same.close()
+
+    changed = DocumentStore(CountingEmbedder("model-b"), path)
+    assert changed.search("t", "rent")[0].text == "The rent is 100 a month."
+    assert changed._embedder.embedded == 1
+    changed.search("t", "rent")
+    assert changed._embedder.embedded == 1  # only once
+    changed.close()
+    facts = sqlite3.connect(path).execute("SELECT value FROM facts").fetchall()
+    assert facts == [("model-b",)]
+
+
+def test_a_store_from_before_the_model_was_recorded_is_rebuilt(tmp_path: Path) -> None:
+    path = tmp_path / "documents.db"
+    old = DocumentStore(CountingEmbedder("model-a"), path)
+    old.add("t", "lease.txt", b"The rent is 100 a month.")
+    old._db.execute("DELETE FROM facts")  # as stores made by earlier versions
+    old._db.commit()
+    old.close()
+
+    assert DocumentStore(CountingEmbedder(store_module.FIRST_MODEL), path).search("t", "rent")
+    current = DocumentStore(CountingEmbedder("model-b"), path)
+    current.search("t", "rent")
+    assert current._embedder.embedded == 1
+
+
+@pytest.mark.parametrize(
+    ("languages", "model"),
+    [("english", "BAAI/bge-small-en-v1.5"), ("multilingual", "google/embeddinggemma-300m")],
+)
+def test_the_language_setting_chooses_the_search_model(monkeypatch, languages: str, model: str) -> None:
+    chosen = []
+    monkeypatch.setattr(store_module, "LocalEmbedder", lambda cache_dir, model_name: chosen.append(model_name))
+    monkeypatch.setenv("DOCUMENT_LANGUAGES", languages)
+    get_document_store()
+    assert chosen == [model]
+
+
+def test_a_failed_download_names_the_size_of_the_model(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def fail(*args, **kwargs):
+        raise ValueError("offline")
+
+    monkeypatch.setattr("fastembed.TextEmbedding", fail)
+    disk = DocumentStore(LocalEmbedder(tmp_path, "google/embeddinggemma-300m"))
+    with pytest.raises(DocumentError, match="about 1,240 MB"):
+        disk.add("t", "a.txt", b"text")

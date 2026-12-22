@@ -2,6 +2,7 @@ import re
 
 import pytest
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+from langgraph.errors import GraphRecursionError
 
 from app.graph import build_graph
 from evals import answers
@@ -57,6 +58,15 @@ def test_an_outage_counts_as_a_failure() -> None:
     result = run_case(build_graph(llm), CASE, lambda seconds: None)
     assert result.seconds is None
     assert "no answer" in result.problems[0]
+
+
+def test_too_many_steps_count_as_a_failure() -> None:
+    class Looping:
+        def invoke(self, *args, **kwargs):
+            raise GraphRecursionError("Recursion limit of 12 reached")
+
+    result = run_case(Looping(), CASE, lambda seconds: None)
+    assert result.problems == ["no answer: too many steps without an answer"]
 
 
 def test_sample_files_stay_out_of_the_users_documents(monkeypatch, tmp_path, capsys) -> None:

@@ -7,6 +7,7 @@ from streamlit.testing.v1 import AppTest
 
 import app.llm
 from app.documents.store import get_document_store
+from app.users import UserStore
 from tests.conftest import ScriptedLLM, to, tool_call
 
 APP = str(Path(__file__).resolve().parents[1] / "ui" / "streamlit_app.py")
@@ -110,3 +111,37 @@ def test_renames_and_offers_a_download(monkeypatch) -> None:
 
     download = page.get("download_button")
     assert len(download) == 1
+
+
+def test_with_users_the_chat_needs_a_login(monkeypatch, tmp_path) -> None:
+    monkeypatch.setenv("USERS_PATH", str(tmp_path / "users.json"))
+    UserStore(tmp_path / "users.json").add("alice", "a long password")
+    page = start(monkeypatch, ScriptedLLM(routes=[to("direct", "Hello alice")]))
+    assert not page.chat_input  # nothing but the login form
+    page.text_input(key="login-name").set_value("alice")
+    page.text_input(key="login-password").set_value("a wrong password")
+    page.button(key="FormSubmitter:login-Log in").click().run()
+    assert page.error[0].value == "Wrong name or password."
+    assert not page.chat_input
+
+    page.text_input(key="login-password").set_value("a long password")
+    page.button(key="FormSubmitter:login-Log in").click().run()
+    assert not page.exception
+    assert page.query_params["thread"].startswith("alice:")
+    page.chat_input[0].set_value("hi there").run()
+    assert "Logged in as **alice**" in [caption.value for caption in page.sidebar.caption]
+
+    page.button(key="log-out").click().run()
+    assert not page.chat_input
+    assert "thread" not in page.query_params
+
+
+def test_another_users_conversation_cannot_be_opened(monkeypatch, tmp_path) -> None:
+    monkeypatch.setenv("USERS_PATH", str(tmp_path / "users.json"))
+    UserStore(tmp_path / "users.json").add("alice", "a long password")
+    page = start(monkeypatch, ScriptedLLM())
+    page.query_params["thread"] = "bob:1a2b3c4d"
+    page.session_state["user"] = "alice"
+    page.run()
+    assert not page.exception
+    assert page.query_params["thread"].startswith("alice:")
