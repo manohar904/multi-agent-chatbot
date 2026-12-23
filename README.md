@@ -221,7 +221,7 @@ uv run python -m evals.answers
 
 This asks the whole chatbot 28 questions, 6 of them about uploaded files, and checks each answer for the right facts, agent, tool and source links. For the latest versions of Python and Node.js, it compares the answer with python.org and nodejs.org.
 
-Latest full result: **27 of 28 passed** on 22 December 2026, with a median reply time of 4.9 seconds. See the [full report](evals/answer_results.md). The one failure said Python 3.14 was the latest version, when python.org lists 3.15. The Python and Node.js questions are checked against the latest versions on the official sites. In an earlier test, each was asked 8 times before and after the research agent's instructions were improved: Python went from 6 of 8 right to 8 of 8, and Node.js stayed at 8 of 8. So the Python answer is still sometimes wrong. The checks look for key facts, so they don't judge style or every detail.
+Latest full result: **28 of 28 passed** on 23 December 2026, with a median reply time of 5.6 seconds. See the [full report](evals/answer_results.md). The Python and Node.js questions are checked against the latest versions on the official sites. The Python answer still depends on which pages the free search engines return: asked 12 times after the research agent was told not to trust its memory of versions, it was right 11 times. The checks look for key facts, so they don't judge style or every detail.
 
 ## Retrieval evaluation
 
