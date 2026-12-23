@@ -23,6 +23,7 @@ from app.agents.router import DIRECT, RouteDecision, route
 from app.agents.small_talk import quick_reply
 from app.documents.store import get_document_store
 from app.history import current_turn, model_view
+from app.numbers import with_number_check
 from app.sources import with_sources
 from app.state import ChatState
 
@@ -101,7 +102,10 @@ def _agent_node(agent: Agent, llm: BaseChatModel, backup: BaseChatModel | None) 
     def node(state: ChatState, config: RunnableConfig) -> dict:
         files = _uploaded_files(config) if agent.knows_files else ()
         reply = agent.respond(llm, model_view(state["messages"]), backup, files)
-        reply = with_sources(reply, current_turn(state["messages"]))
+        turn = current_turn(state["messages"])
+        reply = with_sources(reply, turn)
+        if agent.knows_files:
+            reply = with_number_check(reply, turn, config["configurable"].get("thread_id"), files)
         return {"messages": [_label(reply, state)]}
 
     return node

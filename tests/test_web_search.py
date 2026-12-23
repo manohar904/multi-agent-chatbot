@@ -148,3 +148,23 @@ def test_a_query_that_only_names_a_site_searches_that_site(
     [request] = requests
     assert request["json"]["query"] == sent
     assert request["json"].get("include_domains") == sites
+
+
+@pytest.mark.parametrize("args", [{"queries": "python"}, {"queries": ["", "python", "rust"]}])
+def test_queries_is_accepted_as_another_name_for_query(monkeypatch, args: dict) -> None:
+    searched: list[str] = []
+
+    class FakeDDGS:
+        def __init__(self, **kwargs) -> None: ...
+
+        def text(self, query: str, **kwargs) -> list:
+            searched.append(query)
+            return [{"title": "Python", "href": "https://python.org", "body": "A language"}]
+
+    monkeypatch.setattr(module, "DDGS", FakeDDGS)
+    assert "https://python.org" in module.web_search.invoke(args)
+    assert searched == ["python"]
+
+
+def test_the_model_is_shown_only_query() -> None:
+    assert list(module.web_search.tool_call_schema.model_json_schema()["properties"]) == ["query"]

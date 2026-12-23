@@ -13,6 +13,7 @@ import httpx
 from ddgs import DDGS
 from ddgs.exceptions import DDGSException
 from langchain_core.tools import tool
+from pydantic import BaseModel, Field, model_validator
 
 from app.config import get_settings
 
@@ -33,7 +34,22 @@ _TAVILY_ERRORS = {
 }
 
 
-@tool(response_format="content_and_artifact")
+class SearchInput(BaseModel):
+    query: str = Field(description="What to search for")
+
+    @model_validator(mode="before")
+    @classmethod
+    def _accept_queries(cls, args: object) -> object:
+        """Models often send "queries", sometimes as a list, instead of "query". Accept it."""
+        if isinstance(args, dict) and "query" not in args and "queries" in args:
+            queries = args["queries"]
+            if isinstance(queries, list):  # the search engines take one query
+                queries = next((q for q in queries if isinstance(q, str) and q.strip()), "")
+            args = {**args, "query": queries}
+        return args
+
+
+@tool(response_format="content_and_artifact", args_schema=SearchInput)
 def web_search(query: str) -> tuple[str, list[dict[str, str]]]:
     """Search the web and return titles, URLs and short text snippets.
 
