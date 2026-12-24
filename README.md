@@ -9,13 +9,13 @@ A chatbot built with Python and LangGraph. A router agent reads each message and
 ## Features
 
 - **Routing with structured output:** the router returns a Pydantic object, so it can only choose an agent that exists. It answers small talk itself, and common greetings need no model call.
-- **Tool calling:** web search (free, with Tavily as an optional backup), a safe calculator and list statistics. Tool errors go back to the model, so it can correct its input.
+- **Tool calling:** web search (free, with Tavily as an optional backup), reading a web page, a safe calculator and list statistics. Tool errors go back to the model, so it can correct its input.
 - **Questions about your files:** upload PDF, Word, text or Markdown files and ask about them, including scanned PDFs and, as an option, other languages. Answers cite the file, and the page for PDFs. Search combines meaning and keywords, and its index stays on your computer. Summaries cover long files too: the model takes notes on each part, then writes the summary from the notes.
 - **Conversation memory:** each conversation has a thread ID and is kept in memory or in SQLite. Both interfaces list the 20 most recent ones, so you can reopen, rename, download as Markdown or delete them. Deleting a conversation also deletes its uploaded documents.
 - **Five model providers:** Gemini, Ollama, Anthropic, OpenAI and Azure OpenAI, chosen in `.env`.
 - **Two interfaces:** a Streamlit web chat with streaming replies, and a command-line chat.
 - **Backup model:** it takes over when the main model fails, and races it when routing is slow. It can come from another provider, in case the whole main one is down.
-- **Source links:** if an answer used a web search but cites none of the results, the code adds links to the pages that share the most numbers and names with the answer. If no page matches, it says so.
+- **Source links:** if an answer used a web search or a page it read but cites none of them, the code adds links to the pages that share the most numbers and names with the answer. If no page matches, it says so.
 - **Clear errors:** temporary failures are retried, and the rest are explained in plain words.
 - **Optional logins and encryption:** add users to give each one their own conversations, and set a key to encrypt the saved data.
 
@@ -31,7 +31,7 @@ flowchart TD
     Router --> Travel["Travel agent"]
     Router --> Writing["Writing agent"]
     Router --> Documents["Document agent"]
-    Research <--> Search["web_search"]
+    Research <--> Search["web_search<br/>read_page"]
     Travel <--> Search
     Math <--> Calc["calculate<br/>summarize_numbers"]
     Documents <--> Files["search_documents<br/>read_document<br/>summarize_document"]
@@ -49,7 +49,7 @@ flowchart TD
 |---|---|
 | `app/graph.py` | Connects the router, agents and tools |
 | `app/agents/` | The router, the specialists and the registry that lists them |
-| `app/tools/` | Web search, the calculator and document search |
+| `app/tools/` | Web search, page reading, the calculator and document search |
 | `app/documents/` | Reads uploaded files, splits them into passages and searches them |
 | `app/llm.py` | `get_llm()`, the only place that knows the provider |
 | `app/errors.py` | Turns provider errors into plain messages |
@@ -221,7 +221,7 @@ uv run python -m evals.answers
 
 This asks the whole chatbot 28 questions, 6 of them about uploaded files, and checks each answer for the right facts, agent, tool and source links. For the latest versions of Python and Node.js, it compares the answer with python.org and nodejs.org.
 
-Latest full result: **28 of 28 passed** on 23 December 2026, with a median reply time of 5.6 seconds. See the [full report](evals/answer_results.md). The Python and Node.js questions are checked against the latest versions on the official sites. The Python answer still depends on which pages the free search engines return: asked 12 times after the research agent was told not to trust its memory of versions, it was right 11 times. The checks look for key facts, so they don't judge style or every detail.
+Latest full result: **28 of 28 passed** on 24 December 2026, with a median reply time of 4.0 seconds. See the [full report](evals/answer_results.md). The Python and Node.js questions are checked against the latest versions on the official sites. Asked 12 times, the Python question was right 11 times when the agent had only search snippets, and 12 times once it could read python.org with `read_page`. The checks look for key facts, so they don't judge style or every detail.
 
 ## Retrieval evaluation
 
@@ -244,6 +244,7 @@ In a test of 24 messages on Gemini's free tier, the median full reply took 4.2 s
 - **Retries are left to the provider libraries.** They already retry with backoff, and a second loop would multiply the attempts.
 - **Providers see each other's tool calls as text.** Gemini, for example, rejects tool calls that it didn't write. If the backup comes from another provider and takes over mid-answer, the results so far are passed on as plain text.
 - **Tavily is the second choice for search.** In a comparison of five searches, the free engines returned results for only two, but found official sites. Tavily answered all five, mostly with blogs and small sites.
+- **Pages are read only from public addresses.** The model picks which page to read, often from search results, which anyone can write. So `read_page` refuses this computer, private networks and cloud metadata addresses, and checks each redirect too. Otherwise a page could make the app read the web chat or a router's admin page.
 - **Only the router races two models.** Racing the specialists would stream two answers at once, so their backup starts only after a failure.
 
 ## Limitations
@@ -253,5 +254,6 @@ In a test of 24 messages on Gemini's free tier, the median full reply took 4.2 s
 - Without `DATA_ENCRYPTION_KEY`, conversations and document text are stored unencrypted in `data/`.
 - Text recognition reads English and Chinese printed text. Handwriting, and other scripts in scanned pages, are read poorly or not at all.
 - A summary of a long document makes one extra model call for every 12,000 characters, and covers at most 25 of those parts, about 100 to 150 pages. In a test, a 65,000-character file took 43 seconds. Details in a summary can be wrong, so check figures against the file. Document answers flag numbers that appear nowhere in the uploaded files, but a number that is in the file and used wrongly, such as a wrong range, isn't flagged.
+- `read_page` reads the HTML a site sends, without running JavaScript, so pages that build their text in the browser come back empty. It keeps the first 12,000 characters of a page.
 - Answers can be wrong. Links added by the code are chosen by matching words and numbers, so they aren't proof of each statement.
 - By default, the backup comes from the same provider, so it doesn't help if the whole provider is down. Set `LLM_BACKUP_PROVIDER` to avoid this.

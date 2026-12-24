@@ -1,4 +1,4 @@
-"""Makes sure that answers based on a web search show where they came from."""
+"""Makes sure that answers based on a web search, or on pages read, show where they came from."""
 
 import re
 from collections.abc import Sequence
@@ -6,6 +6,7 @@ from collections.abc import Sequence
 from langchain_core.messages import AIMessage, AnyMessage, HumanMessage, ToolMessage
 
 MAX_LINKS = 3
+WEB_TOOLS = frozenset({"web_search", "read_page"})
 MATCH_HEADING = "Pages found by the search that match this answer:"
 NO_MATCH_HEADING = "The search found these pages, but they may not support this answer:"
 
@@ -21,10 +22,10 @@ _NOT_NAMES = frozenset(
 
 
 def searched_pages(turn: Sequence[AnyMessage]) -> dict[str, str]:
-    """Return the URL and text of each page found by this turn's searches, in order."""
+    """Return the URL and text of each page found by this turn's searches or read, in order."""
     pages: dict[str, str] = {}
     for message in turn:
-        if isinstance(message, ToolMessage) and message.name == "web_search":
+        if isinstance(message, ToolMessage) and message.name in WEB_TOOLS:
             for result in message.artifact or []:
                 text = f"{result['title']}\n{result['body']}"
                 pages[result["href"]] = f"{pages.get(result['href'], '')}\n{text}"
