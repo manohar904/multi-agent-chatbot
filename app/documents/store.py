@@ -42,7 +42,8 @@ CREATE VIRTUAL TABLE IF NOT EXISTS words USING fts5 (text, tokenize = 'porter un
 CREATE TABLE IF NOT EXISTS facts (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS tables (
     id INTEGER PRIMARY KEY, document_id INTEGER NOT NULL REFERENCES documents(id),
-    sheet TEXT, columns TEXT NOT NULL, rows TEXT NOT NULL, numbers TEXT NOT NULL
+    sheet TEXT, columns TEXT NOT NULL, rows TEXT NOT NULL, numbers TEXT NOT NULL,
+    date_notes TEXT NOT NULL DEFAULT '{}'
 );
 """
 # Stores made before the model was recorded used this one.
@@ -78,6 +79,9 @@ class DocumentStore:
         """Open the store at `path`, encrypted if there is a key, or keep it in memory if there is no path."""
         self._db = connect(path, key) if path else sqlite3.connect(":memory:", check_same_thread=False)
         self._db.executescript(_SCHEMA)
+        # Stores from before date notes were kept have a tables table without them.
+        if "date_notes" not in {row[1] for row in self._db.execute("PRAGMA table_info(tables)")}:
+            self._db.execute("ALTER TABLE tables ADD COLUMN date_notes TEXT NOT NULL DEFAULT '{}'")
         self._lock = RLock()  # the UI and the graph use this from different threads
         self._embedder = embedder
         self._vectors_checked = False
@@ -100,9 +104,9 @@ class DocumentStore:
                 ).lastrowid
                 self._db.execute("INSERT INTO words (rowid, text) VALUES (?, ?)", (chunk_id, chunk.text))
             self._db.executemany(
-                "INSERT INTO tables (document_id, sheet, columns, rows, numbers) VALUES (?, ?, ?, ?, ?)",
+                "INSERT INTO tables (document_id, sheet, columns, rows, numbers, date_notes) VALUES (?, ?, ?, ?, ?, ?)",
                 [
-                    (document_id, t.sheet, json.dumps(t.columns), json.dumps(t.rows), json.dumps(t.numbers))
+                    (document_id, t.sheet, *(json.dumps(v) for v in (t.columns, t.rows, t.numbers, t.date_notes)))
                     for t in tables
                 ],
             )
@@ -134,14 +138,12 @@ class DocumentStore:
 
     def tables(self, thread_id: str, name: str) -> list[Table]:
         """Return the sheets of a spreadsheet, in order. Other documents have none."""
-        sql = """SELECT t.sheet, t.columns, t.rows, t.numbers FROM tables t JOIN documents d ON d.id = t.document_id
+        sql = """SELECT t.sheet, t.columns, t.rows, t.numbers, t.date_notes
+                 FROM tables t JOIN documents d ON d.id = t.document_id
                  WHERE d.thread_id = ? AND d.name = ? ORDER BY t.id"""
         with self._lock:
             rows = self._db.execute(sql, (thread_id, name)).fetchall()
-        return [
-            Table(sheet, json.loads(columns), json.loads(cells), json.loads(numbers))
-            for sheet, columns, cells, numbers in rows
-        ]
+        return [Table(sheet, *(json.loads(value) for value in values)) for sheet, *values in rows]
 
     def search(self, thread_id: str, query: str, limit: int = 5) -> list[Passage]:
         """Hybrid search: combine both rankings, so a chunk ranked well by either can win."""

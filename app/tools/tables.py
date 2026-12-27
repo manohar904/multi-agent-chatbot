@@ -4,9 +4,11 @@ The model chooses the operation, column and filters; the code does the arithmeti
 returns only a few rows, so an answer added up from search results would usually be wrong.
 """
 
+import re
 from collections import defaultdict
 from collections.abc import Callable, Sequence
 from datetime import date
+from pathlib import PurePath
 from statistics import fmean
 from typing import Literal
 
@@ -14,6 +16,7 @@ from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import tool
 from pydantic import BaseModel
 
+from app.documents.reader import SPREADSHEET_TYPES
 from app.documents.store import get_document_store
 from app.documents.tables import MAX_SEARCHED_ROWS, Cell, Table, to_number
 
@@ -26,6 +29,8 @@ Comparison = Literal["=", "!=", ">", ">=", "<", "<=", "contains"]
 # Gemini rejects an empty string among a parameter's allowed values, so "no period" is None.
 Period = Literal["year", "month", "weekday"]
 
+_ISO_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
+
 
 class Condition(BaseModel):
     """Keep only the rows where this holds, such as Region = North or Amount > 500."""
@@ -37,8 +42,8 @@ class Condition(BaseModel):
 
 @tool
 def analyze_table(
-    file_name: str,
     config: RunnableConfig,
+    file_name: str = "",
     operation: Operation = "describe",
     column: str = "",
     where: list[Condition] | None = None,
@@ -48,14 +53,17 @@ def analyze_table(
 ) -> str:
     """Calculate over every row of an uploaded spreadsheet (.xlsx or .csv).
 
-        Start with operation "describe" to see the sheets, columns and example rows. Then:
-        count, sum, average, min or max of a column; distinct values of a column with how often each
-        appears; or rows, to list the matching rows. where keeps only matching rows, and all its
-        conditions must hold. group_by gives one result for each value of another column, such as
-        the sum of Amount for each Region. If group_by is a date column, period groups by the date's
-    year, month or weekday instead. Dates are compared as text, such as 2026-03-01.
+    file_name can be left out when only one spreadsheet is uploaded.
+    Start with operation "describe" to see the sheets, columns and example rows. Then:
+    count, sum, average, min or max of a column; distinct values of a column with how often each
+    appears; or rows, to list the matching rows. where keeps only matching rows, and all its
+    conditions must hold. group_by gives one result for each value of another column, such as
+    the sum of Amount for each Region. If group_by is a date column, period groups by the date's
+    year, month or weekday instead. Dates are written like 2026-03-01, so compare with that form.
     """
-    tables = get_document_store().tables(config["configurable"]["thread_id"], file_name)
+    thread_id = config["configurable"]["thread_id"]
+    file_name = file_name or _only_spreadsheet(thread_id)
+    tables = get_document_store().tables(thread_id, file_name)
     if not tables:
         raise ValueError(f"{file_name} is not an uploaded spreadsheet. Use search_documents for other files.")
     if operation == "describe":
@@ -201,13 +209,32 @@ def _date_part(cell: Cell, period: str) -> str:
     return {"year": f"{day:%Y}", "month": f"{day:%B %Y}", "weekday": f"{day:%A}"}[period]
 
 
+def _only_spreadsheet(thread_id: str) -> str:
+    """Return the conversation's one spreadsheet, for a call that names no file."""
+    names = [
+        d.name
+        for d in get_document_store().documents(thread_id)
+        if PurePath(d.name).suffix.lower()[1:] in SPREADSHEET_TYPES
+    ]
+    if len(names) == 1:
+        return names[0]
+    if not names:
+        raise ValueError("No spreadsheet is uploaded to this conversation. Use search_documents for other files.")
+    raise ValueError(f"Give file_name: several spreadsheets are uploaded: {', '.join(names)}")
+
+
 def _describe(table: Table, file_name: str) -> str:
     lines = [f"{table.describe_sheet(file_name)}: {len(table.rows):,} rows. Columns:"]
     for index, name in enumerate(table.columns):
         cells = [row[index] for row in table.rows if row[index] is not None]
         numeric = sum(to_number(cell) is not None for cell in cells)
         kind = "numbers" if cells and numeric > len(cells) / 2 else "text"
-        if kind == "numbers":
+        if cells and all(isinstance(cell, str) and _ISO_DATE.match(cell) for cell in cells):
+            kind = "dates"
+            examples = f", from {min(cells)} to {max(cells)}"
+            if note := table.date_notes.get(name):
+                examples += f"; {note}"
+        elif kind == "numbers":
             values = [v for cell in cells if (v := to_number(cell)) is not None]
             others = len(cells) - numeric
             examples = f", from {_number(min(values))} to {_number(max(values))}"

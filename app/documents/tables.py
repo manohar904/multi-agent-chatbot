@@ -8,10 +8,12 @@ import csv
 import re
 from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime, time
 from io import BytesIO, StringIO
 from zipfile import ZipFile
+
+from app.documents.dates import read_dates
 
 MAX_ROWS = 20_000  # stored whole, for calculations over every row
 # Indexing takes about 2 seconds for every 100 rows, so search covers only the first ones.
@@ -35,15 +37,20 @@ class Table:
     columns: list[str]
     rows: list[list[Cell]]
     numbers: list[int]
+    # How text dates were read, by column, such as {"Date": "read as day/month/year"}.
+    date_notes: dict[str, str] = field(default_factory=dict)
 
     def describe_sheet(self, file_name: str) -> str:
         return f"{file_name}, sheet {self.sheet}" if self.sheet else file_name
 
 
-def read_tables(name: str, data: bytes, file_type: str) -> list[Table]:
-    """Read every sheet that has data. The first row with any text is taken as the column names."""
+def read_tables(name: str, data: bytes, file_type: str, day_first: bool = True) -> list[Table]:
+    """Read every sheet that has data. The first row with any text is taken as the column names.
+
+    Dates written as text become 2026-03-01. `day_first` decides 01/03/2026 when the column doesn't.
+    """
     sheets = _read_csv(name, data) if file_type == "csv" else _read_xlsx(name, data)
-    tables = [table for sheet, rows in sheets if (table := _to_table(name, sheet, rows))]
+    tables = [table for sheet, rows in sheets if (table := _to_table(name, sheet, rows, day_first))]
     if sum(len(table.rows) for table in tables) > MAX_ROWS:
         raise TableError(f"{name} has more than {MAX_ROWS:,} rows. Split it, or upload only the rows you need.")
     return tables
@@ -109,7 +116,7 @@ def _text(cell: Cell) -> str:
     return str(cell)
 
 
-def _to_table(name: str, sheet: str | None, rows: Iterable[list[Cell]]) -> Table | None:
+def _to_table(name: str, sheet: str | None, rows: Iterable[list[Cell]], day_first: bool = True) -> Table | None:
     """Make a table of the rows, from the first row with any text. None if the sheet is empty."""
     columns: list[str] | None = None
     body: list[list[Cell]] = []
@@ -132,7 +139,14 @@ def _to_table(name: str, sheet: str | None, rows: Iterable[list[Cell]]) -> Table
     keep = [
         i for i, column in enumerate(columns) if not column.startswith("Column ") or any(r[i] is not None for r in body)
     ]
-    return Table(sheet, [columns[i] for i in keep], [[row[i] for i in keep] for row in body], numbers)
+    names = [columns[i] for i in keep]
+    cells = [[row[i] for row in body] for i in keep]  # one list for each column
+    notes: dict[str, str] = {}
+    for position, column in enumerate(names):
+        cells[position], note = read_dates(cells[position], day_first)
+        if note:
+            notes[column] = note
+    return Table(sheet, names, [list(row) for row in zip(*cells, strict=True)] if body else [], numbers, notes)
 
 
 def _column_names(row: list[Cell]) -> list[str]:

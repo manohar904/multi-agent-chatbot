@@ -130,13 +130,13 @@ def test_the_sheet_is_found_from_its_columns(sales) -> None:
 )
 def test_mistakes_are_explained(sales, args: dict, message: str) -> None:
     with pytest.raises(ValueError, match=message):
-        analyze_table.func("sales.xlsx", thread_config("t"), **args)
+        analyze_table.func(thread_config("t"), "sales.xlsx", **args)
 
 
 def test_other_documents_are_not_tables() -> None:
     get_document_store().add("t", "notes.txt", b"The rent is 100.")
     with pytest.raises(ValueError, match="not an uploaded spreadsheet"):
-        analyze_table.func("notes.txt", thread_config("t"))
+        analyze_table.func(thread_config("t"), "notes.txt")
 
 
 def test_removing_a_spreadsheet_removes_its_tables(sales) -> None:
@@ -218,3 +218,64 @@ def test_search_covers_the_first_rows_and_describe_says_so(monkeypatch) -> None:
     assert "Row 6: Region: East" in analyze(
         operation="rows", sheet="Sales", where=[{"column": "Region", "value": "East"}]
     )
+
+
+def test_csv_dates_can_be_filtered_and_grouped_by_month() -> None:
+    data = b"Date,Amount\n28/02/2026,100\n01/03/2026,50\n15/03/2026,25\n"
+    get_document_store().add("t", "orders.csv", data)
+    described = analyze_table.invoke({"file_name": "orders.csv"}, thread_config("t"))
+    assert "- Date (dates, 3 filled, from 2026-02-28 to 2026-03-15; read as day/month/year)" in described
+    by_month = analyze_table.invoke(
+        {"operation": "sum", "column": "Amount", "group_by": "Date", "period": "month"}, thread_config("t")
+    )
+    assert by_month.splitlines()[1:] == ["- February 2026: 100", "- March 2026: 75"]
+
+
+def test_the_date_order_setting_decides_unclear_dates(monkeypatch) -> None:
+    from app.config import get_settings
+
+    monkeypatch.setenv("DATE_ORDER", "month_first")
+    get_settings.cache_clear()
+    _, [table] = read_document("orders.csv", b"Date,Amount\n01/03/2026,100\n")
+    assert table.rows == [["2026-01-03", "100"]]
+    assert "a guess from DATE_ORDER" in table.date_notes["Date"]
+
+
+def test_the_only_spreadsheet_is_used_when_no_file_is_named(sales) -> None:
+    assert analyze_table.invoke({"operation": "count", "sheet": "Sales"}, thread_config("t")).startswith("sales.xlsx")
+    get_document_store().add("t", "notes.txt", b"The rent is 100.")  # not a spreadsheet, so still only one
+    assert analyze_table.invoke({"operation": "count", "sheet": "Sales"}, thread_config("t")).startswith("sales.xlsx")
+    get_document_store().add("t", "costs.csv", b"Item,Cost\nTea,3\n")
+    with pytest.raises(ValueError, match="several spreadsheets are uploaded: sales.xlsx, costs.csv"):
+        analyze_table.func(thread_config("t"), operation="count")
+    with pytest.raises(ValueError, match="No spreadsheet is uploaded"):
+        analyze_table.func(thread_config("other"), operation="count")
+
+
+def test_a_store_from_before_date_notes_still_opens(tmp_path) -> None:
+    import sqlite3
+
+    from app.documents.store import DocumentStore
+    from tests.conftest import WordEmbedder
+
+    path = tmp_path / "documents.db"
+    old = sqlite3.connect(path)
+    old.execute(
+        "CREATE TABLE tables (id INTEGER PRIMARY KEY, document_id INTEGER NOT NULL, sheet TEXT, "
+        "columns TEXT NOT NULL, rows TEXT NOT NULL, numbers TEXT NOT NULL)"
+    )
+    old.close()
+    store = DocumentStore(WordEmbedder(), path)
+    store.add("t", "costs.csv", b"Date,Cost\n25/03/2026,3\n")
+    assert store.tables("t", "costs.csv")[0].date_notes == {"Date": "read as day/month/year"}
+    store.close()
+
+
+def test_the_model_can_leave_out_the_file_name(sales) -> None:
+    llm = ScriptedLLM(
+        routes=[to("documents")],
+        replies=[tool_call("analyze_table", operation="sum", column="Amount", sheet="Sales"), AIMessage("3,500.5")],
+    )
+    result = build_graph(llm).invoke({"messages": [HumanMessage("total amount?")]}, thread_config("t"))
+    tool_result = next(m for m in result["messages"] if m.type == "tool")
+    assert tool_result.status != "error" and "Sum of Amount: 3,500.5" in tool_result.text

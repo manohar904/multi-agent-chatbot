@@ -10,6 +10,7 @@ from docx.table import Table as WordTable
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 from pypdf import PdfReader
 
+from app.config import DateOrder, get_settings
 from app.documents.ocr import OcrError, read_scanned_pages
 from app.documents.tables import Table, TableError, read_tables, table_passages
 
@@ -52,7 +53,8 @@ def read_document(name: str, data: bytes) -> tuple[list[Chunk], list[Table]]:
 
     if file_type in SPREADSHEET_TYPES:
         try:
-            tables = read_tables(name, data, file_type)
+            day_first = get_settings().date_order is DateOrder.DAY_FIRST
+            tables = read_tables(name, data, file_type, day_first)
         except TableError as exc:
             raise DocumentError(str(exc)) from exc
         chunks = [Chunk(text, None) for text in table_passages(tables)]  # whole rows, never split

@@ -20,6 +20,13 @@ class Provider(StrEnum):
     AZURE_OPENAI = "azure_openai"
 
 
+class DateOrder(StrEnum):
+    """How to read a date such as 01/03/2026 when a spreadsheet's column doesn't make it clear."""
+
+    DAY_FIRST = "day_first"  # 1 March, as in most of the world
+    MONTH_FIRST = "month_first"  # 3 January, as in the United States
+
+
 class DocumentLanguages(StrEnum):
     """Which languages document search understands (the values of DOCUMENT_LANGUAGES)."""
 
@@ -73,6 +80,7 @@ class Settings(BaseSettings):
     sqlite_path: Path = PROJECT_ROOT / "data" / "conversations.db"
     documents_path: Path = PROJECT_ROOT / "data" / "documents.db"
     document_languages: DocumentLanguages = DocumentLanguages.ENGLISH
+    date_order: DateOrder = DateOrder.DAY_FIRST
     users_path: Path = PROJECT_ROOT / "data" / "users.json"  # web chat logins, if any
     # Refuse to show the web chat until a user exists. Set by compose.https.yaml.
     require_login: bool = False
