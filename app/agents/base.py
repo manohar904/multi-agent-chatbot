@@ -40,12 +40,15 @@ class Agent:
         messages: Sequence[AnyMessage],
         backup: BaseChatModel | None = None,
         files: Sequence[str] = (),
+        memory: str = "",
     ) -> AIMessage:
         """Answer the conversation, or ask for tool calls that the graph then runs."""
         # Models don't know today's date, which matters for "latest" questions.
         prompt = f"{self.system_prompt}\n\nToday's date is {date.today():%d %B %Y}."
         if self.knows_files:
             prompt += f"\n\nUploaded files: {', '.join(files) or 'none'}."
+        if memory:  # facts about the user from earlier conversations
+            prompt += f"\n\n{memory}"
         if _tool_rounds(messages) >= MAX_TOOL_ROUNDS:
             # Models can ignore an instruction, so the tools are taken away. Without tools, the
             # earlier tool calls must be text, because providers reject calls to unknown tools.

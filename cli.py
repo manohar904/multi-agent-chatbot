@@ -14,6 +14,7 @@ from pydantic import ValidationError
 from app.chat import (
     conversation_title,
     delete_conversation,
+    describe_tokens,
     export_file_name,
     export_markdown,
     list_conversations,
@@ -28,6 +29,8 @@ from app.history import current_turn, split_turns
 from app.llm import LLMConfigError, LLMUnavailableError, get_backup_llm, get_llm
 from app.logs import configure_logging
 from app.memory import get_checkpointer
+from app.usage import METADATA_KEY, counting
+from app.user_facts import get_fact_store
 
 logger = logging.getLogger("app.cli")
 
@@ -41,6 +44,8 @@ OPEN_COMMAND = "/open"
 DELETE_COMMAND = "/delete"
 RENAME_COMMAND = "/rename"
 EXPORT_COMMAND = "/export"
+MEMORY_COMMAND = "/memory"
+FORGET_COMMAND = "/forget"
 
 
 def new_thread_id() -> str:
@@ -75,6 +80,29 @@ def remove(name: str, thread_id: str) -> None:
         print(f"Removed {name}.\n")
     else:
         print(f"Error: there is no document called {name}. Type {FILES_COMMAND} to list them.\n")
+
+
+def run_memory_command(text: str) -> bool:
+    """List or forget the facts kept across conversations. Return False if the text isn't a memory command."""
+    command, _, argument = text.partition(" ")
+    command, argument = command.lower(), argument.strip()
+    if command not in (MEMORY_COMMAND, FORGET_COMMAND):
+        return False
+    store = get_fact_store()
+    if store is None:
+        print("Memory is off. Set REMEMBER_FACTS=true in .env to keep facts across conversations.\n")
+    elif command == MEMORY_COMMAND:
+        facts = store.facts("")  # the command line has no logins, so it has one user
+        for fact in facts:
+            print(f"  {fact.id}. {fact.text}  (saved {fact.saved})")
+        print("" if facts else "Nothing saved yet. Tell the chatbot about yourself, and it will remember.\n")
+    elif not argument.isdigit():
+        print(f"Usage: {FORGET_COMMAND} <number from {MEMORY_COMMAND}>\n")
+    elif fact := store.remove("", int(argument)):
+        print(f"Forgot: {fact.text}\n")
+    else:
+        print(f"Error: there is no fact {argument}. Type {MEMORY_COMMAND} to list them.\n")
+    return True
 
 
 def run_file_command(text: str, thread_id: str) -> bool:
@@ -196,6 +224,7 @@ def main() -> int:
     print(f"Conversations: {NEW_COMMAND}, {LIST_COMMAND}, {OPEN_COMMAND} <ID>, {DELETE_COMMAND} <ID>")
     print(f"This conversation: {RENAME_COMMAND} <title>, {EXPORT_COMMAND} [file]")
     print(f"Documents: {UPLOAD_COMMAND} <file>, {FILES_COMMAND}, {REMOVE_COMMAND} <file>")
+    print(f"Memory: {MEMORY_COMMAND}, {FORGET_COMMAND} <number>")
     print(f"Conversation {thread_id}. Earlier messages: {count_turns(graph, thread_id)}\n")
     while True:
         try:
@@ -217,12 +246,13 @@ def main() -> int:
             thread_id = next_thread_id
             continue
 
-        if run_file_command(text, thread_id):
+        if run_memory_command(text) or run_file_command(text, thread_id):
             continue
 
         # The checkpointer loads this thread's history and adds the new message to it.
         try:
-            result = graph.invoke({"messages": [HumanMessage(text)]}, thread_config(thread_id))
+            with counting():  # the graph stores the count on the answer
+                result = graph.invoke({"messages": [HumanMessage(text)]}, thread_config(thread_id))
         except LLMUnavailableError as exc:
             print(f"Error: {exc}\nYour message was not answered. Please send it again.\n")
             continue
@@ -234,7 +264,13 @@ def main() -> int:
             continue
         logger.info("routed to %s: %s", result["agent"], result["route_reason"])
         print_tool_calls(current_turn(result["messages"]))
-        print(f"Bot [{result['agent']}]: {result['messages'][-1].text}\n")
+        answer = result["messages"][-1]
+        print(f"Bot [{result['agent']}]: {answer.text}")
+        if note := answer.response_metadata.get("memory_note"):
+            print(f"({note})")
+        if used := describe_tokens(answer.response_metadata.get(METADATA_KEY)):
+            print(f"({used})")
+        print()
 
 
 if __name__ == "__main__":

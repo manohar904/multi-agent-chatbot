@@ -56,3 +56,8 @@ def test_a_long_list_of_numbers_is_shortened() -> None:
     get_document_store().add("t", "site_log.txt", LOG)
     answer = run("Figures: 101 102 103 104 105 106 107.", [SEARCH])
     assert answer.endswith(NOTE.format(numbers="101, 102, 103, 104, 105, …"))
+
+
+def test_rounded_numbers_count_as_found() -> None:
+    assert unfound_numbers("About 1,216.70, or 1,217, or 1216.7.", "The average is 1216.6996.") == []
+    assert unfound_numbers("It was 1,216.71.", "The average is 1216.6996.") == ["1,216.71"]

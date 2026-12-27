@@ -141,3 +141,30 @@ def test_ctrl_c_stops_the_reply_but_not_the_chat(monkeypatch, capsys) -> None:
     assert "Stopped. Your message was not answered." in output
     assert "Bot [direct]: Answered." in output
     assert "* first  slow question" in output  # the stopped question stays in the conversation
+
+
+def test_shows_the_tokens_a_reply_used(monkeypatch, capsys) -> None:
+    usage = {"input_tokens": 1000, "output_tokens": 200, "total_tokens": 1200}
+    chat(
+        monkeypatch,
+        ScriptedLLM(routes=[to("writing")], replies=[AIMessage("Bonjour.")], usage=usage),
+        "hello in French",
+    )
+    assert "Bot [writing]: Bonjour.\n(2,400 tokens in 2 model calls)\n" in capsys.readouterr().out
+
+
+def test_lists_and_forgets_remembered_facts(monkeypatch, capsys) -> None:
+    from app.user_facts import get_fact_store
+
+    fact = get_fact_store().add("", "Lives in Pune")
+    chat(monkeypatch, ScriptedLLM(), "/memory", f"/forget {fact.id}", "/forget 999", "/forget x", "/memory")
+    output = capsys.readouterr().out
+    steps = [
+        f"  {fact.id}. Lives in Pune  (saved ",
+        "Forgot: Lives in Pune",
+        "there is no fact 999",
+        "Usage: /forget",
+        "Nothing saved yet.",
+    ]
+    positions = [output.index(step) for step in steps]
+    assert positions == sorted(positions)

@@ -13,6 +13,7 @@ from app.config import Provider, Settings, get_settings
 from app.errors import explain
 from app.history import tool_rounds_as_text
 from app.race import first_answer
+from app.usage import record
 
 logger = logging.getLogger(__name__)
 
@@ -165,6 +166,7 @@ def _unavailable(exc: Exception) -> LLMUnavailableError:
 
 def _log_usage(reply: AIMessage) -> None:
     usage = reply.usage_metadata
+    record(usage)
     if usage:
         logger.info(
             "tokens: input=%d output=%d total=%d",

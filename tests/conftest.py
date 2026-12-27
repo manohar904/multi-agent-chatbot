@@ -14,6 +14,7 @@ from pydantic import Field, PrivateAttr
 from app.agents.router import RouteDecision
 from app.config import Settings, get_settings
 from app.documents import store
+from app.user_facts import get_fact_store
 
 
 @pytest.fixture(autouse=True)
@@ -25,9 +26,11 @@ def isolated_settings(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     monkeypatch.setattr(store, "LocalEmbedder", lambda cache_dir, model_name: WordEmbedder())
     get_settings.cache_clear()
     store.get_document_store.cache_clear()
+    get_fact_store.cache_clear()
     yield
     get_settings.cache_clear()
     store.get_document_store.cache_clear()
+    get_fact_store.cache_clear()
 
 
 class WordEmbedder:
@@ -53,6 +56,7 @@ class ScriptedLLM(BaseChatModel):
 
     routes: list = Field(default_factory=list)
     replies: list = Field(default_factory=list)
+    usage: dict | None = None  # token counts reported for every call, as providers do
     _router_inputs: list = PrivateAttr(default_factory=list)
     _agent_inputs: list = PrivateAttr(default_factory=list)
     _had_tools: list = PrivateAttr(default_factory=list)  # per agent call: were tools bound?
@@ -75,20 +79,30 @@ class ScriptedLLM(BaseChatModel):
         def answer(messages: list[BaseMessage]) -> dict:
             self._router_inputs.append(messages)
             parsed = _next(self.routes)
-            return {"raw": AIMessage(""), "parsed": parsed, "parsing_error": None if parsed else "bad JSON"}
+            return {
+                "raw": AIMessage("", usage_metadata=self.usage),
+                "parsed": parsed,
+                "parsing_error": None if parsed else "bad JSON",
+            }
 
         return RunnableLambda(answer)
 
     def _generate(self, messages, stop=None, run_manager=None, **kwargs) -> ChatResult:
         self._record(messages)
-        return ChatResult(generations=[ChatGeneration(message=_next(self.replies))])
+        reply = _next(self.replies)
+        if self.usage:
+            reply = reply.model_copy(update={"usage_metadata": self.usage})
+        return ChatResult(generations=[ChatGeneration(message=reply)])
 
     def _stream(self, messages, stop=None, run_manager=None, **kwargs):
         self._record(messages)
         reply = _next(self.replies)
         if reply.tool_calls:
-            yield ChatGenerationChunk(message=AIMessageChunk("", tool_calls=reply.tool_calls))
+            message = AIMessageChunk("", tool_calls=reply.tool_calls, usage_metadata=self.usage)
+            yield ChatGenerationChunk(message=message)
             return
+        if self.usage:  # providers send the counts in one chunk, which the stream adds up
+            yield ChatGenerationChunk(message=AIMessageChunk("", usage_metadata=self.usage))
         for word in reply.text.split(" "):
             chunk = ChatGenerationChunk(message=AIMessageChunk(word + " "))
             if run_manager:

@@ -26,3 +26,5 @@
 {"question": "How long do I have to pay invoices under each agreement?", "agent": "documents", "must_match": ["\\b45\\b", "\\b60\\b"], "tool": "search_documents", "files": ["master_services_agreement.pdf", "supply_agreement.pdf"]}
 {"question": "What does the agreement say about parental leave?", "agent": "documents", "must_match": ["not (contain|mention|say|include|state|specify|have|find)|no (mention|information|reference)|n't"], "tool": "search_documents", "files": ["master_services_agreement.pdf"]}
 {"question": "Summarise the supply agreement in about 100 words", "agent": "documents", "must_match": ["Brightforge", "Aldermoor"], "tool": "summarize_document", "files": ["supply_agreement.pdf"]}
+{"question": "What is the total Amount for the South region in orders.csv?", "agent": "documents", "must_match": ["17,?766\\.37"], "tool": "analyze_table", "files": ["orders.csv"]}
+{"question": "Which product has the highest total Amount in orders.csv?", "agent": "documents", "must_match": ["Phone", "25,?301\\.39"], "tool": "analyze_table", "files": ["orders.csv"]}

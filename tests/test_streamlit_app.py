@@ -145,3 +145,40 @@ def test_another_users_conversation_cannot_be_opened(monkeypatch, tmp_path) -> N
     page.run()
     assert not page.exception
     assert page.query_params["thread"].startswith("alice:")
+
+
+def test_shows_the_tokens_a_reply_used(monkeypatch) -> None:
+    usage = {"input_tokens": 1000, "output_tokens": 200, "total_tokens": 1200}
+    page = start(monkeypatch, ScriptedLLM(routes=[to("writing")], replies=[AIMessage("Bonjour.")], usage=usage))
+    page.chat_input[0].set_value("hello in French").run()
+    for _ in range(2):  # live, then redrawn from memory
+        assert not page.exception
+        assert page.chat_message[1].caption[0].value.endswith(" · 2,400 tokens in 2 model calls")
+        page.run()
+
+
+def test_lists_and_forgets_remembered_facts(monkeypatch) -> None:
+    from app.user_facts import get_fact_store
+
+    page = start(
+        monkeypatch, ScriptedLLM(routes=[to("direct", "Noted.").model_copy(update={"remember": ["Lives in Pune"]})])
+    )
+    page.chat_input[0].set_value("I live in Pune").run()
+    assert not page.exception
+    assert page.chat_message[1].caption[1].value == ":material/bookmark: Saved to memory: Lives in Pune"
+    assert "Lives in Pune" in [caption.value for caption in page.sidebar.caption]
+    fact = get_fact_store().facts("")[0]
+    page.button(key=f"forget-{fact.id}").click().run()
+    assert get_fact_store().facts("") == []
+    assert "Lives in Pune" not in [caption.value for caption in page.sidebar.caption]
+
+
+def test_with_logins_required_nothing_is_shown_until_a_user_exists(monkeypatch, tmp_path) -> None:
+    monkeypatch.setenv("USERS_PATH", str(tmp_path / "users.json"))
+    monkeypatch.setenv("REQUIRE_LOGIN", "true")
+    page = start(monkeypatch, ScriptedLLM())
+    assert "no user exists yet" in page.error[0].value
+    assert not page.chat_input and not page.sidebar.button
+    UserStore(tmp_path / "users.json").add("alice", "a long password")
+    page.run()
+    assert page.text_input(key="login-name")  # the login form

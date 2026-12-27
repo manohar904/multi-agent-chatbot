@@ -1,0 +1,23 @@
+# HTTPS in front of the web chat, for other devices on your network. Used by compose.https.yaml.
+# HTTPS_HOST is how those devices reach this computer: its network address, such as
+# 192.168.1.20, or a name your network knows it by.
+{
+	# Browsers send no server name when they connect to an IP address, so say which one it is.
+	default_sni {$HTTPS_HOST:localhost}
+}
+
+{$HTTPS_HOST:localhost} {
+	# A certificate from Caddy's own authority, because a home network has no public domain
+	# to get one for. Each device trusts Caddy's root certificate once: see the README.
+	tls internal
+
+	# Streamlit's live updates use WebSockets, which reverse_proxy passes on.
+	reverse_proxy chatbot:8501
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options nosniff
+		Referrer-Policy no-referrer
+		-Server
+	}
+}

@@ -21,6 +21,7 @@ from pathlib import Path
 from threading import Lock
 
 from app.config import get_settings
+from app.user_facts import get_fact_store
 
 NAME_PATTERN = re.compile(r"[a-z0-9_.-]{1,32}")
 MIN_PASSWORD_CHARS = 10
@@ -136,7 +137,9 @@ def main(args: list[str]) -> int:
             print(f"Saved {rest[0]}. The web chat now asks for a login.")
         elif command == "remove" and len(rest) == 1:
             store.remove(rest[0])
-            print(f"Removed {rest[0]}. Their conversations stay on this computer.")
+            if facts := get_fact_store():  # a new user with the same name mustn't see them
+                facts.remove_all(rest[0].strip().lower())
+            print(f"Removed {rest[0]} and the facts remembered about them. Their conversations stay on this computer.")
         else:
             print(__doc__)
             return 2

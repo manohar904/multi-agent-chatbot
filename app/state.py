@@ -14,3 +14,4 @@ class ChatState(TypedDict):
     agent: str  # who answers this turn, chosen by the router
     route_reason: str
     title: NotRequired[str]  # set when the user renames the conversation
+    memory_note: NotRequired[str]  # what the router saved or forgot this turn, such as "Saved: Lives in Pune"

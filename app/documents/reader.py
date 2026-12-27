@@ -6,13 +6,15 @@ from pathlib import PurePath
 from zipfile import ZipFile
 
 from docx import Document as WordFile
-from docx.table import Table
+from docx.table import Table as WordTable
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 from pypdf import PdfReader
 
 from app.documents.ocr import OcrError, read_scanned_pages
+from app.documents.tables import Table, TableError, read_tables, table_passages
 
-SUPPORTED_TYPES = ("pdf", "docx", "txt", "md")
+SUPPORTED_TYPES = ("pdf", "docx", "txt", "md", "xlsx", "csv")
+SPREADSHEET_TYPES = ("xlsx", "csv")
 MAX_FILE_MB = 10
 MAX_PAGES = 300
 MAX_UNPACKED_MB = 100  # Word files are zip archives, and a tiny one can unpack to gigabytes
@@ -37,12 +39,26 @@ class Chunk:
 
 def read_chunks(name: str, data: bytes) -> list[Chunk]:
     """Read a file and split it. Chunks never cross a page, so each has an exact page number."""
+    return read_document(name, data)[0]
+
+
+def read_document(name: str, data: bytes) -> tuple[list[Chunk], list[Table]]:
+    """Return a file's chunks, and its tables if it is a spreadsheet."""
     if len(data) > MAX_FILE_MB * 1024 * 1024:
         raise DocumentError(f"{name} is larger than {MAX_FILE_MB} MB.")
     file_type = PurePath(name).suffix.lower().lstrip(".")
     if file_type not in SUPPORTED_TYPES:
         raise DocumentError(f"{name} can't be read. Use one of: {', '.join(SUPPORTED_TYPES)}.")
 
+    if file_type in SPREADSHEET_TYPES:
+        try:
+            tables = read_tables(name, data, file_type)
+        except TableError as exc:
+            raise DocumentError(str(exc)) from exc
+        chunks = [Chunk(text, None) for text in table_passages(tables)]  # whole rows, never split
+        if not chunks:
+            raise DocumentError(f"{name} has no rows with data.")
+        return chunks, tables
     if file_type == "pdf":
         pages = _read_pdf(name, data)
     else:
@@ -51,7 +67,7 @@ def read_chunks(name: str, data: bytes) -> list[Chunk]:
     chunks = [Chunk(text, page) for page, content in pages for text in _splitter.split_text(content)]
     if not chunks:
         raise DocumentError(f"{name} has no readable text.")
-    return chunks
+    return chunks, []
 
 
 def _read_pdf(name: str, data: bytes) -> list[tuple[int, str]]:
@@ -96,7 +112,7 @@ def _read_word(name: str, data: bytes) -> str:
             raise DocumentError(f"{name} is too large when unpacked.")
         blocks = []
         for block in WordFile(BytesIO(data)).iter_inner_content():
-            if isinstance(block, Table):
+            if isinstance(block, WordTable):
                 blocks += [" | ".join(cell.text.strip() for cell in row.cells) for row in block.rows]
             else:
                 blocks.append(block.text)

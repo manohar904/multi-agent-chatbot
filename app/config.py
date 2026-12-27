@@ -74,7 +74,12 @@ class Settings(BaseSettings):
     documents_path: Path = PROJECT_ROOT / "data" / "documents.db"
     document_languages: DocumentLanguages = DocumentLanguages.ENGLISH
     users_path: Path = PROJECT_ROOT / "data" / "users.json"  # web chat logins, if any
-    # With sqlite, encrypts both files. Lose it and the saved data can't be read.
+    # Refuse to show the web chat until a user exists. Set by compose.https.yaml.
+    require_login: bool = False
+    # Facts about the user, such as their name, kept across conversations.
+    remember_facts: bool = True
+    facts_path: Path = PROJECT_ROOT / "data" / "facts.db"
+    # With sqlite, encrypts every file in data/. Lose it and the saved data can't be read.
     data_encryption_key: SecretStr | None = None
 
     log_level: str = "INFO"

@@ -18,6 +18,8 @@ from app.chat import (
     MAX_SAVED_TITLE_CHARS,
     AnswerReplaced,
     Conversation,
+    Counted,
+    MemoryUpdated,
     Routed,
     Token,
     ToolFinished,
@@ -25,6 +27,7 @@ from app.chat import (
     ToolUse,
     conversation_title,
     delete_conversation,
+    describe_tokens,
     export_file_name,
     export_markdown,
     list_conversations,
@@ -39,6 +42,7 @@ from app.graph import build_graph
 from app.llm import LLMConfigError, LLMUnavailableError, get_backup_llm, get_llm
 from app.logs import configure_logging
 from app.memory import get_checkpointer
+from app.user_facts import get_fact_store
 from app.users import OWNER_SEPARATOR, UserError, UserStore, owns
 
 _CODE_OR_SPECIAL = re.compile(r"(```.*?(?:```|\Z)|`[^`\n]*`)|(\$)|(!\[)", re.DOTALL)
@@ -61,9 +65,15 @@ def to_markdown(text: str) -> str:
     return _CODE_OR_SPECIAL.sub(lambda m: m[1] or (r"\$" if m[2] else r"!\["), text)
 
 
-def show_agent(target, agent: str, reason: str) -> None:
-    """Show who is answering, and why."""
-    target.caption(f"**{agent}** agent · {to_markdown(reason)}")
+def show_agent(target, agent: str, reason: str, tokens: dict[str, int] | None = None) -> None:
+    """Show who is answering, why, and, once the reply is finished, the tokens it used."""
+    used = f" · {describe_tokens(tokens)}" if tokens else ""
+    target.caption(f"**{agent}** agent · {to_markdown(reason)}{used}")
+
+
+def show_memory_note(target, note: str) -> None:
+    """Say which facts about the user were saved or forgotten."""
+    target.caption(f":material/bookmark: {to_markdown(note)}")
 
 
 def show_tool(use: ToolUse) -> None:
@@ -82,7 +92,9 @@ def show_history(graph: CompiledStateGraph, thread_id: str) -> None:
                 st.caption("This message was not answered. Please send it again.")
                 continue
             if turn.agent:
-                show_agent(st, turn.agent, turn.reason or "")
+                show_agent(st, turn.agent, turn.reason or "", turn.tokens)
+            if turn.memory_note:
+                show_memory_note(st, turn.memory_note)
             for use in turn.tools:
                 show_tool(use)
             st.markdown(to_markdown(turn.answer))
@@ -90,13 +102,18 @@ def show_history(graph: CompiledStateGraph, thread_id: str) -> None:
 
 def show_live_reply(graph: CompiledStateGraph, question: str, thread_id: str) -> None:
     """Draw the reply while it is being produced."""
-    header, tools, answer = st.empty(), st.container(), st.empty()
+    header, note, tools, answer = st.empty(), st.empty(), st.container(), st.empty()
     header.caption("Choosing an agent...")
-    reply = ""
+    reply, routed = "", ("", "")
     for event in stream_reply(graph, question, thread_id):
         match event:
             case Routed(agent, reason):
+                routed = (agent, reason)
                 show_agent(header, agent, reason)
+            case Counted(tokens):
+                show_agent(header, *routed, tokens)
+            case MemoryUpdated(text):
+                show_memory_note(note, text)
             case ToolStarted(name):
                 reply = ""  # text before a tool call is not the final answer
                 answer.caption(f"Running {name}...")
@@ -142,6 +159,26 @@ def show_documents(thread_id: str) -> None:
             store.remove(thread_id, document.name)
             st.rerun()
     st.caption("Files stay on this computer, but passages used in answers are sent to the model provider.")
+
+
+def show_memory(user: str | None) -> None:
+    """List the facts kept about the user across conversations, each with a delete button."""
+    store = get_fact_store()
+    if store is None:
+        return
+    owner = user or ""
+    facts = store.facts(owner)
+    st.subheader("Memory")
+    if not facts:
+        st.caption("Tell the chatbot about yourself, such as your home city, and it will remember it.")
+        return
+    for fact in facts:
+        text, button = st.columns([5, 1], vertical_alignment="center")
+        text.caption(to_markdown(fact.text))
+        if button.button("", icon=":material/delete:", key=f"forget-{fact.id}", help="Forget"):
+            store.remove(owner, fact.id)
+            st.rerun()
+    st.caption("These are sent to the model provider with each message.")
 
 
 def open_conversation(thread_id: str) -> None:
@@ -238,6 +275,12 @@ def get_users() -> UserStore:
 def log_in(users: UserStore) -> str | None:
     """Return the logged-in user. Without any users, there is no login and this returns None."""
     if not users.names():
+        if get_settings().require_login:  # the app can be reached from the network
+            st.error(
+                "Logins are required, but no user exists yet. Add one on the computer running the app, "
+                "with: docker compose exec chatbot python -m app.users add <name>"
+            )
+            st.stop()
         return None
     if user := st.session_state.get("user"):
         return user
@@ -283,6 +326,7 @@ def main() -> None:
         show_documents(thread_id)
         conversations = list_conversations(graph, user + OWNER_SEPARATOR if user else "")
         show_conversations(graph, conversations, thread_id)
+        show_memory(user)
         st.divider()
         if user:
             st.caption(f"Logged in as **{user}**")

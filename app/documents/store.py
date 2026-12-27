@@ -3,6 +3,7 @@
 Every method takes a thread_id, so one conversation never sees another's documents.
 """
 
+import json
 import logging
 import re
 import sqlite3
@@ -18,7 +19,8 @@ from pydantic import SecretStr
 
 from app.config import PROJECT_ROOT, MemoryBackend, get_settings
 from app.documents.embedder import MODELS, Embedder, LocalEmbedder
-from app.documents.reader import read_chunks
+from app.documents.reader import read_document
+from app.documents.tables import Table
 from app.storage import connect
 
 logger = logging.getLogger(__name__)
@@ -38,6 +40,10 @@ CREATE TABLE IF NOT EXISTS chunks (
 CREATE INDEX IF NOT EXISTS chunks_by_document ON chunks (document_id);
 CREATE VIRTUAL TABLE IF NOT EXISTS words USING fts5 (text, tokenize = 'porter unicode61');
 CREATE TABLE IF NOT EXISTS facts (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS tables (
+    id INTEGER PRIMARY KEY, document_id INTEGER NOT NULL REFERENCES documents(id),
+    sheet TEXT, columns TEXT NOT NULL, rows TEXT NOT NULL, numbers TEXT NOT NULL
+);
 """
 # Stores made before the model was recorded used this one.
 FIRST_MODEL = "BAAI/bge-small-en-v1.5"
@@ -78,7 +84,7 @@ class DocumentStore:
 
     def add(self, thread_id: str, name: str, data: bytes) -> Document:
         """Index a file, replacing an earlier one with the same name."""
-        chunks = read_chunks(name, data)
+        chunks, tables = read_document(name, data)
         self._use_current_model()
         vectors = self._embedder.embed_passages([chunk.text for chunk in chunks])
         pages = max((chunk.page for chunk in chunks if chunk.page), default=None)
@@ -93,6 +99,13 @@ class DocumentStore:
                     (document_id, chunk.page, chunk.text, vector.tobytes()),
                 ).lastrowid
                 self._db.execute("INSERT INTO words (rowid, text) VALUES (?, ?)", (chunk_id, chunk.text))
+            self._db.executemany(
+                "INSERT INTO tables (document_id, sheet, columns, rows, numbers) VALUES (?, ?, ?, ?, ?)",
+                [
+                    (document_id, t.sheet, json.dumps(t.columns), json.dumps(t.rows), json.dumps(t.numbers))
+                    for t in tables
+                ],
+            )
         return Document(name, pages)
 
     def remove(self, thread_id: str, name: str) -> None:
@@ -118,6 +131,17 @@ class DocumentStore:
                  WHERE d.thread_id = ? AND d.name = ? ORDER BY c.id"""
         with self._lock:
             return [Passage(*row) for row in self._db.execute(sql, (thread_id, name))]
+
+    def tables(self, thread_id: str, name: str) -> list[Table]:
+        """Return the sheets of a spreadsheet, in order. Other documents have none."""
+        sql = """SELECT t.sheet, t.columns, t.rows, t.numbers FROM tables t JOIN documents d ON d.id = t.document_id
+                 WHERE d.thread_id = ? AND d.name = ? ORDER BY t.id"""
+        with self._lock:
+            rows = self._db.execute(sql, (thread_id, name)).fetchall()
+        return [
+            Table(sheet, json.loads(columns), json.loads(cells), json.loads(numbers))
+            for sheet, columns, cells, numbers in rows
+        ]
 
     def search(self, thread_id: str, query: str, limit: int = 5) -> list[Passage]:
         """Hybrid search: combine both rankings, so a chunk ranked well by either can win."""
@@ -197,6 +221,7 @@ class DocumentStore:
             chunk_ids = self._db.execute("SELECT id FROM chunks WHERE document_id = ?", row).fetchall()
             self._db.executemany("DELETE FROM words WHERE rowid = ?", chunk_ids)
             self._db.execute("DELETE FROM chunks WHERE document_id = ?", row)
+            self._db.execute("DELETE FROM tables WHERE document_id = ?", row)
             self._db.execute("DELETE FROM documents WHERE id = ?", row)
 
 

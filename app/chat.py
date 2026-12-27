@@ -16,6 +16,7 @@ from app.agents.router import DIRECT
 from app.documents.store import get_document_store
 from app.history import is_answered, split_turns
 from app.memory import recent_thread_ids
+from app.usage import METADATA_KEY, counting
 
 MAX_CONVERSATIONS = 20  # how many past conversations to list
 MAX_TITLE_CHARS = 40  # in lists
@@ -68,7 +69,21 @@ class AnswerReplaced:
     text: str
 
 
-Event = Routed | ToolStarted | ToolFinished | Token | AnswerReplaced
+@dataclass(frozen=True)
+class Counted:
+    """The reply is finished, and these tokens were used for it."""
+
+    tokens: dict[str, int]
+
+
+@dataclass(frozen=True)
+class MemoryUpdated:
+    """Facts about the user were saved or forgotten, such as "Saved to memory: Lives in Pune"."""
+
+    note: str
+
+
+Event = Routed | ToolStarted | ToolFinished | Token | AnswerReplaced | Counted | MemoryUpdated
 
 
 @dataclass(frozen=True)
@@ -80,6 +95,17 @@ class Turn:
     reason: str | None
     tools: list[ToolUse]
     answer: str | None
+    tokens: dict[str, int] | None = None  # input, output and calls; None if not counted
+    memory_note: str = ""  # facts saved or forgotten in this turn
+
+
+def describe_tokens(tokens: dict[str, int] | None) -> str:
+    """Describe a reply's token use, such as "1,234 tokens in 3 model calls". Empty if not counted."""
+    if not tokens:
+        return ""
+    total = tokens["input"] + tokens["output"]
+    calls = tokens["calls"]
+    return f"{total:,} tokens in {calls} model call{'s' if calls != 1 else ''}"
 
 
 @dataclass(frozen=True)
@@ -98,6 +124,11 @@ def thread_config(thread_id: str) -> dict:
 
 def stream_reply(graph: CompiledStateGraph, text: str, thread_id: str) -> Iterator[Event]:
     """Send a message and yield events while the graph works on the reply."""
+    with counting():  # the graph stores the count on the answer
+        yield from _stream_events(graph, text, thread_id)
+
+
+def _stream_events(graph: CompiledStateGraph, text: str, thread_id: str) -> Iterator[Event]:
     turn: list[AnyMessage] = []
     shown = ""  # text streamed for the current step
     stream = graph.stream(
@@ -116,6 +147,8 @@ def stream_reply(graph: CompiledStateGraph, text: str, thread_id: str) -> Iterat
         for update in payload.values():
             if "agent" in update:
                 yield Routed(update["agent"], update["route_reason"])
+            if update.get("memory_note"):
+                yield MemoryUpdated(update["memory_note"])
             for message in update.get("messages", []):
                 turn.append(message)
                 yield from _message_events(message, turn, shown)
@@ -128,13 +161,16 @@ def _message_events(message: AnyMessage, turn: list[AnyMessage], shown: str) -> 
     elif isinstance(message, AIMessage):
         for call in message.tool_calls:
             yield ToolStarted(call["name"])
-        if message.tool_calls or message.text == shown:
+        if message.tool_calls:
             return
-        # The stored answer has more than was streamed: small talk, or links added by our code.
-        if message.text.startswith(shown):
-            yield Token(message.text[len(shown) :])
-        else:
-            yield AnswerReplaced(message.text)
+        if message.text != shown:
+            # The stored answer has more than was streamed: small talk, or links added by our code.
+            if message.text.startswith(shown):
+                yield Token(message.text[len(shown) :])
+            else:
+                yield AnswerReplaced(message.text)
+        if tokens := message.response_metadata.get(METADATA_KEY):
+            yield Counted(tokens)
 
 
 def load_turns(graph: CompiledStateGraph, thread_id: str) -> list[Turn]:
@@ -221,6 +257,8 @@ def _to_turn(messages: list[AnyMessage]) -> Turn:
         reason=last.response_metadata.get("route_reason") if answered else None,
         tools=[_tool_use(m, messages) for m in messages if isinstance(m, ToolMessage)],
         answer=last.text if answered else None,
+        tokens=last.response_metadata.get(METADATA_KEY) if answered else None,
+        memory_note=last.response_metadata.get("memory_note", "") if answered else "",
     )
 
 

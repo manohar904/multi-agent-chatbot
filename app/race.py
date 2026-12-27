@@ -5,6 +5,8 @@ from queue import Empty, Queue
 from threading import Thread
 from typing import TypeVar
 
+from app.usage import in_this_context
+
 T = TypeVar("T")
 
 
@@ -23,7 +25,7 @@ def first_answer(main: Callable[[], T], backup: Callable[[], T], wait_seconds: f
             except Exception as exc:  # noqa: BLE001 - passed on to the caller, which re-raises it
                 outcomes.put((None, exc))
 
-        Thread(target=work, daemon=True).start()  # daemon: the losing call can't block exit
+        Thread(target=in_this_context(work), daemon=True).start()  # daemon: the losing call can't block exit
 
     errors: list[Exception] = []
     running = 1

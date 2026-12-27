@@ -1,0 +1,27 @@
+# HTTPS, so phones and other computers on your network can use the web chat. Start with:
+#   docker compose -f compose.yaml -f compose.https.yaml up --build
+# Then open https://<HTTPS_HOST>:<HTTPS_PORT>, by default https://localhost:8543.
+services:
+  chatbot:
+    environment:
+      # Anyone on the network could reach the app, so it shows nothing until a user exists.
+      REQUIRE_LOGIN: "true"
+
+  https:
+    image: caddy:2-alpine
+    depends_on:
+      - chatbot
+    environment:
+      HTTPS_HOST: ${HTTPS_HOST:-localhost}
+    ports:
+      # Every network this computer is on, unlike the chatbot's own port.
+      - "${HTTPS_PORT:-8543}:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data # the certificates, and the authority that signs them
+      - caddy-config:/config
+    restart: unless-stopped
+
+volumes:
+  caddy-data:
+  caddy-config:

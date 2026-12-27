@@ -10,6 +10,7 @@ from langchain_core.tools import BaseTool, tool
 
 from app.documents.store import Passage, get_document_store
 from app.llm import invoke_llm
+from app.usage import in_this_context
 
 MAX_READ_CHARS = 15_000  # about 4,000 tokens
 PART_CHARS = 12_000  # how much of a long document each note-taking call reads
@@ -82,7 +83,7 @@ def make_summarize_document(llm: BaseChatModel, backup: BaseChatModel | None) ->
             return f"Part {number} of {total}{_span(part)}:\n{reply.text.strip()}"
 
         with ThreadPoolExecutor(PARALLEL_PARTS) as pool:
-            notes = list(pool.map(take_notes, range(1, len(parts) + 1), parts))  # in document order
+            notes = list(pool.map(in_this_context(take_notes), range(1, len(parts) + 1), parts))  # in document order
         header = f"Notes on each part of {file_name}, in order. Write the answer from these."
         footer = f"\n\n(Only the first {MAX_PARTS} of {total} parts were covered.)" if total > MAX_PARTS else ""
         return header + "\n\n" + "\n\n".join(notes) + footer
